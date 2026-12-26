@@ -78,6 +78,23 @@ test('the approval server answers only the addresses it gave', async (t) => {
 	assert.equal((await list()).status, 404);
 });
 
+test('sessions that start together keep their own conversations', async (t) => {
+	const { agent } = await setup(t, true);
+	const sessions = await Promise.all([1, 2, 3].map(() => agent.createSession()));
+	const first = await Promise.all(sessions.map(async (session) => collect(agent.send(session, 'one', { approve: yes }))));
+	assert.ok(first.every((events) => find(events, 'tool_result')?.isError === false));
+	const again = await Promise.all(sessions.map(async (session) => collect(agent.send(session, 'two', { approve: yes }))));
+	assert.ok(again.every((events) => /^Again/.test(textIn(events))));
+});
+
+test('approval channels opened together have a real address', async (t) => {
+	const approvals = new ClaudeApprovals();
+	t.after(() => approvals.stop());
+	const channels = await Promise.all([1, 2].map(() => approvals.open(async () => ({ behavior: 'deny', message: 'no' }))));
+	for (const { config } of channels) assert.notEqual(new URL(JSON.parse(config).mcpServers.waw.url).port, '0');
+	assert.equal(new Set(channels.map(({ config }) => config)).size, 2);
+});
+
 test('questions are in words', () => {
 	assert.equal(question('Write', { file_path: 'a.ts' }, '1').summary, 'Change a.ts');
 	assert.deepEqual(question('WebFetch', { url: 'https://x.y' }, '1').access, ['network']);

@@ -22,6 +22,7 @@ const MAX_BODY = 20 * 1024 * 1024;
 export class ClaudeApprovals {
 	static readonly tool = 'mcp__waw__approve';
 	private server?: Server;
+	private starting?: Promise<void>;
 	private port = 0;
 	private readonly turns = new Map<string, Asker>();
 
@@ -40,10 +41,19 @@ export class ClaudeApprovals {
 		this.server?.closeAllConnections();
 		this.server?.close();
 		this.server = undefined;
+		this.starting = undefined;
 	}
 
-	private async listen(): Promise<void> {
-		if (this.server) return;
+	/** Turns that start together wait for the same server. */
+	private listen(): Promise<void> {
+		this.starting ??= this.start().catch((error: unknown) => {
+			this.starting = undefined;
+			throw error;
+		});
+		return this.starting;
+	}
+
+	private async start(): Promise<void> {
 		const server = createServer((req, res) => void this.handle(req, res).catch(() => (res.headersSent ? res.end() : res.writeHead(500).end())));
 		this.server = server;
 		// An answer may take a person several minutes.

@@ -2,11 +2,11 @@ import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ModelInfo } from '@wawjs/ai-core';
 import type { Turn, TurnResult } from '../agent.js';
-import { readJson, writeJson } from '../store.js';
 import { accountEnv, type ToolCommand } from '../tools.js';
 import { usageFromCodex, type Usage } from '../usage.js';
 import { CodexRpc, RpcError } from './codex-rpc.js';
 import type { AccountDriver, AccountStatus, LoginMethod, LoginStep } from './driver.js';
+import { Threads } from './threads.js';
 
 type Item = Record<string, any> & { type: string; id: string };
 
@@ -43,7 +43,7 @@ export class CodexDriver implements AccountDriver {
 	private preferred = 'default';
 	private stopped = false;
 	/** The Codex thread of each session. */
-	private threads?: Record<string, string>;
+	private readonly threads: Threads<string>;
 	private readonly loaded = new Set<string>();
 	private readonly running = new Map<string, Running>();
 
@@ -52,7 +52,9 @@ export class CodexDriver implements AccountDriver {
 		private readonly command: () => ToolCommand,
 		private readonly version: string,
 		private readonly changed: () => void,
-	) {}
+	) {
+		this.threads = new Threads(folder);
+	}
 
 	status = () => this.account;
 	usage = () => this.limits;
@@ -190,10 +192,7 @@ export class CodexDriver implements AccountDriver {
 
 	// Turns
 
-	private threadFile = () => join(this.folder, 'threads.json');
-
 	private async threadOf(turn: Turn, rpc: CodexRpc): Promise<string> {
-		this.threads ??= await readJson<Record<string, string>>(this.threadFile(), {});
 		const settings = {
 			cwd: turn.cwd,
 			// Everything but plain reading asks the person, as wawCode does; what they allow still runs in Codex's sandbox.
@@ -201,7 +200,7 @@ export class CodexDriver implements AccountDriver {
 			sandbox: 'workspace-write',
 			...(turn.model && turn.model !== 'default' ? { model: turn.model } : {}),
 		};
-		const known = this.threads[turn.sessionId];
+		const known = await this.threads.get(turn.sessionId);
 		if (known && this.loaded.has(known)) return known;
 		if (known) {
 			try {
@@ -216,17 +215,14 @@ export class CodexDriver implements AccountDriver {
 		}
 		const { thread } = await rpc.request<{ thread: { id: string } }>('thread/start', settings);
 		this.loaded.add(thread.id);
-		this.threads[turn.sessionId] = thread.id;
-		await writeJson(this.threadFile(), this.threads);
+		await this.threads.set(turn.sessionId, thread.id);
 		return thread.id;
 	}
 
 	async forget(sessionId: string): Promise<void> {
-		this.threads ??= await readJson<Record<string, string>>(this.threadFile(), {});
-		const thread = this.threads[sessionId];
+		const thread = await this.threads.get(sessionId);
 		if (!thread) return;
-		delete this.threads[sessionId];
-		await writeJson(this.threadFile(), this.threads);
+		await this.threads.delete(sessionId);
 		if (this.rpc && !this.rpc.closed) await this.rpc.request('thread/archive', { threadId: thread }).catch(() => undefined);
 	}
 

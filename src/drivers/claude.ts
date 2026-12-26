@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ModelInfo } from '@wawjs/ai-core';
 import type { AskRequest, Turn, TurnResult } from '../agent.js';
-import { readJson, writeJson } from '../store.js';
 import { accountEnv, killTree, type ToolCommand } from '../tools.js';
 import { usageFromClaudeEvent, usageFromClaudeText, type Usage } from '../usage.js';
 import { ClaudeApprovals } from './claude-approvals.js';
 import type { AccountDriver, AccountStatus, LoginMethod, LoginStep } from './driver.js';
+import { Threads } from './threads.js';
 
 /** The names Claude Code keeps pointing at its newest models; "default" follows the subscription. */
 const MODELS: ModelInfo[] = [
@@ -42,7 +42,7 @@ export class ClaudeDriver implements AccountDriver {
 	private step?: LoginStep;
 	private failure?: string;
 	private signing?: ChildProcess;
-	private threads?: Record<string, Thread>;
+	private readonly threads: Threads<Thread>;
 	private readonly turns = new Set<ChildProcess>();
 	private readonly approvals = new ClaudeApprovals();
 
@@ -50,7 +50,9 @@ export class ClaudeDriver implements AccountDriver {
 		private readonly folder: string,
 		private readonly command: () => ToolCommand,
 		private readonly changed: () => void,
-	) {}
+	) {
+		this.threads = new Threads(folder);
+	}
 
 	status = () => this.account;
 	usage = () => this.limits;
@@ -219,26 +221,15 @@ export class ClaudeDriver implements AccountDriver {
 
 	// Turns
 
-	private threadFile = () => join(this.folder, 'threads.json');
-
-	private async loadThreads(): Promise<Record<string, Thread>> {
-		return (this.threads ??= await readJson<Record<string, Thread>>(this.threadFile(), {}));
-	}
-
 	async forget(sessionId: string): Promise<void> {
-		const threads = await this.loadThreads();
-		if (!threads[sessionId]) return;
-		delete threads[sessionId];
-		await writeJson(this.threadFile(), threads);
+		await this.threads.delete(sessionId);
 	}
 
 	async turn(turn: Turn): Promise<TurnResult> {
 		if (this.account.state !== 'ready') {
 			return { error: this.account.state === 'error' ? (this.account.error ?? 'Claude Code is not running.') : 'Sign in to this Claude account first.' };
 		}
-		const threads = await this.loadThreads();
-		const thread = (threads[turn.sessionId] ??= { id: randomUUID(), started: false });
-		await writeJson(this.threadFile(), threads);
+		const thread = (await this.threads.get(turn.sessionId)) ?? { id: randomUUID(), started: false };
 		await mkdir(turn.cwd, { recursive: true });
 		const approvals = await this.approvals.open(async ({ tool, input, toolUseId }) => {
 			const { approved, reason } = await turn.ask(question(tool, input, toolUseId || randomUUID()));
@@ -292,8 +283,7 @@ export class ClaudeDriver implements AccountDriver {
 				child.on('close', done);
 			});
 			if (reader.sessionSaved && !thread.started) {
-				thread.started = true;
-				await writeJson(this.threadFile(), threads);
+				await this.threads.set(turn.sessionId, { id: thread.id, started: true });
 			}
 			const result = reader.result ?? { error: `Claude Code stopped (code ${code}). ${lastLine(errors)}`.trim() };
 			if (result.error && NOT_SIGNED_IN.test(result.error)) this.set({ ...this.account, state: 'sign_in_again' });
