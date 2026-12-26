@@ -1,0 +1,65 @@
+{
+  "name": "@wawjs/waw-code-device",
+  "version": "0.0.0",
+  "description": "wawCode device: turns a computer or a server into a device for wawCode, with Codex, Claude and local models.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "waw-code-device": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "agent",
+    "ai",
+    "codex",
+    "claude",
+    "cli",
+    "device",
+    "waw",
+    "webartwork",
+    "itkamianets",
+    "ai-itkp"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
+    "start": "npm run build && node dist/cli.js start",
+    "test": "npm run build && node --test \"test/**/*.test.js\"",
+    "changeset": "changeset",
+    "changeset:version": "changeset version",
+    "release": "node scripts/release.mjs",
+    "release:dry-run": "node scripts/release.mjs --dry-run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WebArtWork/waw-code-device.git"
+  },
+  "homepage": "https://github.com/WebArtWork/waw-code-device#readme",
+  "bugs": {
+    "url": "https://github.com/WebArtWork/waw-code-device/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@firebase/app": "0.16.8",
+    "@firebase/auth": "1.13.13",
+    "@firebase/firestore": "4.21.0",
+    "@wawjs/ai-client": "0.1.3",
+    "@wawjs/ai-core": "0.5.0",
+    "@wawjs/ai-host": "0.2.3"
+  },
+  "devDependencies": {
+    "@changesets/changelog-github": "2.0.1",
+    "@changesets/cli": "3.2.0",
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2"
+  }
+}

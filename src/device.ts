@@ -1,0 +1,510 @@
+import { randomBytes } from 'node:crypto';
+import { mkdir, rm } from 'node:fs/promises';
+import { homedir, hostname } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { AgentClient } from '@wawjs/ai-client';
+import type { AgentServer } from '@wawjs/ai-core';
+import { freePort, Host, type HostAgent } from '@wawjs/ai-host/node';
+import { AccountAgent } from './agent.js';
+import { ClaudeDriver } from './drivers/claude.js';
+import { CodexDriver } from './drivers/codex.js';
+import type { AccountDriver, AccountStatus, LoginMethod, LoginStep } from './drivers/driver.js';
+import { Link } from './link.js';
+import { Models, type ModelState } from './models.js';
+import { RelayBridge } from './relay/bridge.js';
+import { firestoreRelayStore } from './relay/firestore.js';
+import { cleanName, type Decision, type PendingApproval } from './relay/model.js';
+import { configFile, newToken, readJson, SERVICE_HOME, SERVICE_WORKSPACES, VERSION, writeJson, type AccountKind, type AccountRecord, type DeviceConfig } from './store.js';
+import { Tools } from './tools.js';
+import type { Usage } from './usage.js';
+
+/** The desktop app, and the app's development server. */
+export const APP_ORIGINS = ['capacitor-electron://localhost', 'http://localhost:4200'];
+const FIRST_ACCOUNT_PORT = 53211;
+const KIND_TITLES: Record<AccountKind, string> = { codex: 'Codex', claude: 'Claude' };
+
+export class DeviceError extends Error {
+	constructor(
+		readonly status: 400 | 404 | 409,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+export interface AccountView extends AccountStatus {
+	id: string;
+	kind: AccountKind;
+	name: string;
+	/** What the agent is called in the apps, such as "Codex: Work". */
+	title: string;
+	/** The agent API of this account, on this computer only. */
+	url: string;
+	token: string;
+	cliVersion?: string;
+	usage?: Usage;
+	login?: LoginStep;
+	loginError?: string;
+	/** Someone else signed in than before. */
+	previousEmail?: string;
+}
+
+export interface DeviceState {
+	version: string;
+	id: string;
+	name: string;
+	platform: string;
+	workspaces: string;
+	allowRemoteApprovals: boolean;
+	linked?: { email: string };
+	linkError?: string;
+	/** Why the connection to the other devices does not work. */
+	relayError?: string;
+	accounts: AccountView[];
+	agents: Array<Pick<HostAgent, 'name' | 'title' | 'version' | 'url' | 'token' | 'running' | 'error'>>;
+	models: { running: boolean; models: ModelState[] };
+	/** Turns of other devices that wait for a person here. */
+	approvals: PendingApproval[];
+}
+
+interface Account {
+	record: AccountRecord;
+	driver: AccountDriver;
+	agent: AccountAgent;
+	server?: AgentServer;
+	installing: boolean;
+	installError?: string;
+	previousEmail?: string;
+}
+
+interface Shared {
+	bridge: RelayBridge;
+	/** What it was started with; another value needs a new bridge. */
+	key: string;
+	error?: string;
+	pending: PendingApproval[];
+}
+
+export interface DeviceOptions {
+	home: string;
+	tools?: Tools;
+	models?: Models;
+	/** For tests: the CLI of an account. */
+	makeDriver?: (record: AccountRecord, folder: string, changed: () => void) => AccountDriver;
+	link?: Link;
+}
+
+/** This computer as a wawCode device: its accounts, agents and models, and the link to the person's other devices. */
+export class Device {
+	readonly home: string;
+	private config!: DeviceConfig;
+	private readonly accounts = new Map<string, Account>();
+	private readonly tools: Tools;
+	private readonly models: Models;
+	private readonly link: Link;
+	private host!: Host;
+	private readonly shared = new Map<string, Shared>();
+	private syncing: Promise<void> = Promise.resolve();
+	private syncQueued = false;
+	private saving: Promise<void> = Promise.resolve();
+	private stopped = false;
+
+	constructor(private readonly options: DeviceOptions) {
+		this.home = options.home;
+		this.tools = options.tools ?? new Tools(options.home);
+		this.models = options.models ?? new Models(() => undefined);
+		this.link = options.link ?? new Link(options.home, () => this.sync());
+	}
+
+	async start(): Promise<void> {
+		await mkdir(this.home, { recursive: true, mode: 0o700 });
+		const service = this.home === SERVICE_HOME;
+		const saved = await readJson<Partial<DeviceConfig>>(configFile(this.home), {});
+		this.config = {
+			id: saved.id ?? `d${randomBytes(9).toString('hex')}`,
+			name: saved.name ?? (cleanName(hostname()) || 'Device'),
+			allowRemoteApprovals: saved.allowRemoteApprovals ?? false,
+			// The folder wawCode itself uses, so every agent works on the same projects.
+			workspaces: saved.workspaces ?? (service ? SERVICE_WORKSPACES : join(homedir(), 'AI', 'waw-code')),
+			accounts: saved.accounts ?? [],
+		};
+		await this.save();
+		await mkdir(this.config.workspaces, { recursive: true });
+		this.host = new Host({
+			root: join(this.home, 'host'),
+			// The host adds the agent's name to its folder.
+			workspaces: basename(this.config.workspaces) === 'waw-code' ? dirname(this.config.workspaces) : this.config.workspaces,
+			corsOrigins: APP_ORIGINS,
+			onChange: () => this.sync(),
+		});
+		await Promise.all(this.config.accounts.map((record) => this.open(record)));
+		// wawCode may take half a minute to answer; onChange lists it when it does.
+		void this.host.startAutostart();
+		await this.link.start().catch((error: unknown) => console.error('Link:', error instanceof Error ? error.message : error));
+		this.sync();
+	}
+
+	async stop(): Promise<void> {
+		this.stopped = true;
+		await this.syncing;
+		await Promise.all([...this.shared.values()].map(({ bridge }) => bridge.stop()));
+		this.shared.clear();
+		await Promise.all([...this.accounts.values()].map((account) => this.close(account)));
+		this.host.stopAll();
+		await this.link.stop();
+	}
+
+	private save(): Promise<void> {
+		this.saving = this.saving.catch(() => undefined).then(() => writeJson(configFile(this.home), this.config));
+		return this.saving;
+	}
+
+	async state(): Promise<DeviceState> {
+		const relayError = [...this.shared.values()].find((shared) => shared.error)?.error;
+		return {
+			version: VERSION,
+			id: this.config.id,
+			name: this.config.name,
+			platform: process.platform,
+			workspaces: this.config.workspaces,
+			allowRemoteApprovals: this.config.allowRemoteApprovals,
+			...(this.link.user ? { linked: { email: this.link.user.email } } : {}),
+			...(this.link.error ? { linkError: this.link.error } : {}),
+			...(relayError ? { relayError } : {}),
+			// In the order they were added, whichever opened first.
+			accounts: this.config.accounts.flatMap(({ id }) => this.accounts.get(id) ?? []).map((account) => this.view(account)),
+			agents: (await this.host.list()).map(({ name, title, version, url, token, running, error }) => ({ name, title, version, url, token, running, ...(error ? { error } : {}) })),
+			models: await this.models.state(),
+			approvals: [...this.shared.values()].flatMap((shared) => shared.pending),
+		};
+	}
+
+	private title(record: AccountRecord): string {
+		return `${KIND_TITLES[record.kind]}: ${record.name}`;
+	}
+
+	private view(account: Account): AccountView {
+		const { record, driver } = account;
+		const version = this.tools.version(record.kind);
+		const usage = driver.usage();
+		const login = driver.login();
+		const loginError = driver.loginError();
+		return {
+			id: record.id,
+			kind: record.kind,
+			name: record.name,
+			title: this.title(record),
+			url: `http://127.0.0.1:${record.port}`,
+			token: record.token,
+			...(account.installing ? { state: 'installing' as const } : account.installError ? { state: 'error' as const, error: account.installError } : driver.status()),
+			...(version ? { cliVersion: version } : {}),
+			...(usage ? { usage } : {}),
+			...(login ? { login } : {}),
+			...(loginError ? { loginError } : {}),
+			...(account.previousEmail ? { previousEmail: account.previousEmail } : {}),
+		};
+	}
+
+	// Settings
+
+	async update(changes: { name?: string; allowRemoteApprovals?: boolean; workspaces?: string }): Promise<void> {
+		if (changes.name !== undefined) {
+			const name = cleanName(changes.name);
+			if (!name) throw new DeviceError(400, 'A device needs a name.');
+			this.config.name = name;
+		}
+		if (changes.allowRemoteApprovals !== undefined) this.config.allowRemoteApprovals = changes.allowRemoteApprovals === true;
+		if (changes.workspaces !== undefined) {
+			if (!changes.workspaces.trim()) throw new DeviceError(400, 'Give a folder.');
+			// Read at the next start: running sessions keep their folder.
+			this.config.workspaces = resolve(changes.workspaces);
+			await mkdir(this.config.workspaces, { recursive: true });
+		}
+		await this.save();
+		this.sync();
+	}
+
+	// Accounts
+
+	private account(id: string): Account {
+		const account = this.accounts.get(id) ?? [...this.accounts.values()].find(({ record }) => record.name === id || this.title(record) === id);
+		if (!account) throw new DeviceError(404, `There is no account ${id} on this device.`);
+		return account;
+	}
+
+	private folder(record: AccountRecord): string {
+		return join(this.home, 'accounts', record.id);
+	}
+
+	private accountName(name: string | undefined, kind: AccountKind, except?: string): string {
+		const taken = new Set(this.config.accounts.filter((one) => one.kind === kind && one.id !== except).map((one) => one.name.toLowerCase()));
+		const clean = (name ?? '').trim().slice(0, 40);
+		if (clean) {
+			if (taken.has(clean.toLowerCase())) throw new DeviceError(409, `There is already a ${KIND_TITLES[kind]} account named ${clean}.`);
+			return clean;
+		}
+		for (let number = 1; ; number++) {
+			const candidate = number === 1 ? 'Main' : `Account ${number}`;
+			if (!taken.has(candidate.toLowerCase())) return candidate;
+		}
+	}
+
+	async addAccount(kind: AccountKind, name?: string): Promise<AccountView> {
+		if (!KIND_TITLES[kind]) throw new DeviceError(400, 'An account is codex or claude.');
+		const record: AccountRecord = { id: `${kind}-${randomBytes(4).toString('hex')}`, kind, name: this.accountName(name, kind), port: 0, token: newToken() };
+		this.config.accounts.push(record);
+		await this.open(record);
+		return this.view(this.accounts.get(record.id)!);
+	}
+
+	private async open(record: AccountRecord): Promise<void> {
+		const folder = this.folder(record);
+		await mkdir(folder, { recursive: true, mode: 0o700 });
+		const changed = () => this.onAccount(record.id);
+		const driver =
+			this.options.makeDriver?.(record, folder, changed) ??
+			(record.kind === 'codex'
+				? new CodexDriver(folder, () => this.tools.command('codex'), VERSION, changed)
+				: new ClaudeDriver(folder, () => this.tools.command('claude'), changed));
+		const agent = new AccountAgent({
+			name: this.title(record),
+			version: VERSION,
+			description: `${KIND_TITLES[record.kind]} on ${this.config.name}`,
+			folder,
+			workspaces: this.config.workspaces,
+			driver,
+		});
+		const account: Account = { record, driver, agent, installing: !this.options.makeDriver && !this.tools.version(record.kind) };
+		this.accounts.set(record.id, account);
+		const taken = new Set(this.config.accounts.filter((one) => one !== record).map((one) => one.port));
+		let port = await freePort(record.port || FIRST_ACCOUNT_PORT, taken);
+		// Right after a restart the old port may still be closing: keep it when it comes free.
+		for (let tries = 0; record.port && port !== record.port && tries < 10; tries++) {
+			await new Promise((done) => setTimeout(done, 200));
+			port = await freePort(record.port, taken);
+		}
+		record.port = port;
+		account.server = await agent.serve({ port: record.port, token: record.token, corsOrigins: APP_ORIGINS });
+		await this.save();
+		void this.prepare(account);
+	}
+
+	/** Installs the CLI when it is missing (a few hundred megabytes, so in the background), then starts it. */
+	private async prepare(account: Account): Promise<void> {
+		try {
+			if (!this.options.makeDriver) await this.tools.ensure(account.record.kind);
+			account.installError = undefined;
+		} catch (error) {
+			account.installError = error instanceof Error ? error.message : String(error);
+			return;
+		} finally {
+			account.installing = false;
+		}
+		if (!this.stopped && this.accounts.get(account.record.id) === account) await account.driver.start();
+	}
+
+	private onAccount(id: string): void {
+		const account = this.accounts.get(id);
+		if (!account) return;
+		const { state, email } = account.driver.status();
+		if (state === 'ready' && email && email !== account.record.email) {
+			account.previousEmail = account.record.email;
+			account.record.email = email;
+			void this.save();
+		}
+		this.sync();
+	}
+
+	private async close(account: Account): Promise<void> {
+		await account.server?.close();
+		await account.driver.stop();
+	}
+
+	async renameAccount(id: string, name: string): Promise<void> {
+		const account = this.account(id);
+		if (!name.trim()) throw new DeviceError(400, 'An account needs a name.');
+		account.record.name = this.accountName(name, account.record.kind, account.record.id);
+		account.agent.rename(this.title(account.record));
+		await this.save();
+		this.sync();
+	}
+
+	/** Signs the account out on this device and removes it, its sessions too. Project files stay. */
+	async removeAccount(id: string): Promise<void> {
+		const account = this.account(id);
+		await account.driver.logout().catch(() => undefined);
+		this.accounts.delete(account.record.id);
+		this.config.accounts = this.config.accounts.filter((one) => one !== account.record);
+		await this.close(account);
+		await this.save();
+		// On Windows the CLI may hold its files for a moment after it ends.
+		await rm(this.folder(account.record), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+		this.sync();
+	}
+
+	async retryAccount(id: string): Promise<void> {
+		const account = this.account(id);
+		if (account.installing) return;
+		account.installing = !this.options.makeDriver && !this.tools.version(account.record.kind);
+		void this.prepare(account);
+	}
+
+	async login(id: string, method: LoginMethod): Promise<LoginStep> {
+		const account = this.account(id);
+		if (account.installing) throw new DeviceError(409, `${KIND_TITLES[account.record.kind]} is still being installed.`);
+		if (account.installError) throw new DeviceError(409, account.installError);
+		return account.driver.startLogin(method);
+	}
+
+	finishLogin(id: string, code: string): Promise<void> {
+		return this.account(id).driver.finishLogin(code);
+	}
+
+	cancelLogin(id: string): Promise<void> {
+		return this.account(id).driver.cancelLogin();
+	}
+
+	logout(id: string): Promise<void> {
+		return this.account(id).driver.logout();
+	}
+
+	async refreshUsage(id: string): Promise<Usage | undefined> {
+		return this.account(id).driver.refreshUsage();
+	}
+
+	/** Installs the newest Codex and Claude Code. Their running turns are stopped. */
+	async updateTools(): Promise<Array<{ kind: AccountKind; version?: string }>> {
+		const kinds = [...new Set(this.config.accounts.map((record) => record.kind))];
+		return Promise.all(
+			kinds.map(async (kind) => {
+				const accounts = [...this.accounts.values()].filter(({ record }) => record.kind === kind);
+				accounts.forEach((account) => (account.installing = true));
+				await Promise.all(accounts.map(({ driver }) => driver.stop()));
+				try {
+					await this.tools.install(kind);
+				} finally {
+					// The version from before still runs when the new one could not be installed.
+					await Promise.all(accounts.map((account) => this.prepare(account)));
+				}
+				const version = this.tools.version(kind);
+				return { kind, ...(version ? { version } : {}) };
+			}),
+		);
+	}
+
+	// wawCode and local models
+
+	async addAgent(name: string): Promise<void> {
+		await this.host.add({ name });
+		await this.host.start(name);
+	}
+
+	async setAgentEnv(name: string, set: Record<string, string>): Promise<void> {
+		await this.host.setEnv(name, set);
+	}
+
+	async removeAgent(name: string): Promise<void> {
+		await this.host.remove(name);
+	}
+
+	/** Starts the install; its progress is in the state. */
+	async installModel(name: string): Promise<void> {
+		const job = this.models.install(name);
+		// Only an immediate refusal is an answer to this call; a later failure is shown with the model.
+		await Promise.race([job, new Promise((done) => setTimeout(done, 1500))]);
+		job.catch(() => undefined);
+	}
+
+	async installOllama(): Promise<void> {
+		await this.host.installOllama();
+	}
+
+	// The link to the person's other devices
+
+	linkInBrowser(): Promise<string> {
+		return this.link.startInBrowser();
+	}
+
+	linkWithToken(idToken: string): Promise<void> {
+		return this.link.signIn(idToken);
+	}
+
+	async unlink(): Promise<void> {
+		// The device leaves the list while it may still write there.
+		await this.syncing;
+		await Promise.all([...this.shared.values()].map(({ bridge }) => bridge.stop()));
+		this.shared.clear();
+		await this.link.signOut();
+	}
+
+	async answer(callId: string, decision: Decision): Promise<void> {
+		const shared = [...this.shared.values()].find(({ pending }) => pending.some((one) => one.callId === callId));
+		if (!shared) throw new DeviceError(404, 'This approval is not waiting any more.');
+		await shared.bridge.resolve(callId, decision);
+	}
+
+	/** Lists every working agent of this device for the account's other devices, and takes the rest off. */
+	private sync(): void {
+		if (this.syncQueued || this.stopped) return;
+		this.syncQueued = true;
+		this.syncing = this.syncing
+			.then(async () => {
+				this.syncQueued = false;
+				if (!this.stopped) await this.applySync();
+			})
+			.catch((error: unknown) => console.error('Relay:', error instanceof Error ? error.message : error));
+	}
+
+	private async applySync(): Promise<void> {
+		const user = this.link.user;
+		const wanted = new Map<string, { agentName: string; url: string; token: string; usage?: () => string | undefined }>();
+		if (user) {
+			for (const { record, driver } of this.accounts.values()) {
+				if (driver.status().state !== 'ready') continue;
+				wanted.set(`${this.config.id}-${record.id}`, {
+					agentName: this.title(record),
+					url: `http://127.0.0.1:${record.port}`,
+					token: record.token,
+					usage: () => {
+						const usage = driver.usage();
+						return usage && JSON.stringify(usage);
+					},
+				});
+			}
+			for (const agent of await this.host.list()) {
+				if (agent.running) wanted.set(`${this.config.id}-${agent.name}`, { agentName: agent.title, url: agent.url, token: agent.token });
+			}
+		}
+		const keyOf = (id: string) => {
+			const one = wanted.get(id);
+			return one ? JSON.stringify([user!.uid, this.config.name, one.agentName, one.url]) : '';
+		};
+		for (const [id, shared] of [...this.shared]) {
+			if (shared.key === keyOf(id)) continue;
+			this.shared.delete(id);
+			await shared.bridge.stop();
+		}
+		for (const [id, agent] of wanted) {
+			if (this.shared.has(id)) continue;
+			const shared: Shared = {
+				key: keyOf(id),
+				pending: [],
+				bridge: new RelayBridge({
+					store: firestoreRelayStore(this.link.firestore, user!.uid),
+					client: new AgentClient({ url: agent.url, token: agent.token }),
+					device: { id, name: this.config.name, platform: process.platform, agentName: agent.agentName, machineId: this.config.id },
+					allowRemoteApprovals: () => this.config.allowRemoteApprovals,
+					...(agent.usage ? { usage: agent.usage } : {}),
+					onRemoved: () => {
+						console.log('This device was removed from the account on another device: unlinking.');
+						void this.unlink();
+					},
+					onPending: (pending) => (shared.pending = pending),
+					onState: (state, message) => (shared.error = state === 'error' ? message : undefined),
+				}),
+			};
+			this.shared.set(id, shared);
+			await shared.bridge.start();
+		}
+	}
+}
