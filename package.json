@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "waw-code-device": "./dist/cli.js"
+    "waw-code-device": "dist/cli.js"
   },
   "files": [
     "dist",
