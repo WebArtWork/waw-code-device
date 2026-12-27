@@ -104,3 +104,38 @@ test('a device removed elsewhere tells its owner instead of coming back', async 
 	await until(() => removed);
 	await bridge.stop();
 });
+
+test('a command that waits while the device is unlinked starts nothing', async () => {
+	let release;
+	const held = new Promise((resolve) => (release = resolve));
+	const updates = [];
+	let sent = 0;
+	const bridge = new RelayBridge({
+		store: {
+			announce: async () => {},
+			removeDevice: async () => {},
+			watchCommands: async (_id, onCommands) => {
+				onCommands([{ id: 'c1', type: 'message', status: 'pending', sessionId: 's_1', text: 'go' }], []);
+				return () => {};
+			},
+			updateCommand: async (_device, _id, change) => {
+				updates.push(change.status);
+				if (change.status === 'running') await held;
+			},
+			upsertSession: async () => {},
+			appendLog: async () => {},
+		},
+		client: {
+			async *sendMessage() {
+				sent++;
+			},
+		},
+		device: { id: 'd1', name: 'PC', platform: 'Test', agentName: 'Codex' },
+		allowRemoteApprovals: () => false,
+	});
+	await bridge.start();
+	await bridge.stop();
+	release();
+	await until(() => updates.includes('error'));
+	assert.equal(sent, 0);
+});

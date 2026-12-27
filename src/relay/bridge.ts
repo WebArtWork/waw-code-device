@@ -184,6 +184,11 @@ export class RelayBridge {
 		try {
 			await store.updateCommand(device.id, command.id, { status: 'running' });
 
+			if (this._stopped) {
+				// Sharing ended while the update was on its way: nothing new starts.
+				throw new Error('Interrupted: sharing was turned off.');
+			}
+
 			switch (command.type) {
 				case 'createSession': {
 					const session = await client.createSession(
@@ -275,6 +280,8 @@ export class RelayBridge {
 		let ended = false;
 
 		try {
+			controller.signal.throwIfAborted();
+
 			for await (const event of client.sendMessage(sessionId, text, controller.signal)) {
 				buffer.push(event);
 
