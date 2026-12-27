@@ -181,3 +181,25 @@ test('an answer after the account was stopped is not remembered', async (t) => {
 	assert.ok(find(again, 'approval_request'));
 	assert.equal(find(again, 'tool_result').isError, true);
 });
+
+test('a stopped turn that goes on in Codex does not reach the next one', async (t) => {
+	const { agent } = await signedIn(t);
+	const session = await agent.createSession();
+	const stop = new AbortController();
+	let release;
+	const held = new Promise((resolve) => (release = resolve));
+	const first = agent.send(session, 'one', { signal: stop.signal, approve: () => (stop.abort(), held) });
+	await collect(first);
+	const second = await collect(
+		agent.send(session, 'two', {
+			approve: async () => {
+				release({ approved: true });
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				return { approved: true };
+			},
+		}),
+	);
+	assert.equal(textIn(second), 'I will look.Done.');
+	assert.equal(second.filter((event) => event.type === 'tool_result').length, 1);
+	assert.equal(find(second, 'tool_result').isError, false);
+});

@@ -46,6 +46,8 @@ export class CodexDriver implements AccountDriver {
 	private readonly threads: Threads<string>;
 	private readonly loaded = new Set<string>();
 	private readonly running = new Map<string, Running>();
+	/** Turns that are over here but that Codex may still report on, after a stop it did not follow in time. */
+	private readonly past = new Set<string>();
 
 	constructor(
 		private readonly folder: string,
@@ -81,6 +83,7 @@ export class CodexDriver implements AccountDriver {
 			await mkdir(home, { recursive: true, mode: 0o700 });
 			if (this.stopped) throw new Error('This account is stopped.');
 			this.loaded.clear();
+			this.past.clear();
 			const rpc: CodexRpc = new CodexRpc(this.command(), accountEnv({ CODEX_HOME: home }), {
 				notify: (method, params) => this.onNotify(method, params),
 				answer: (method, params) => this.onAsk(method, params),
@@ -266,7 +269,13 @@ export class CodexDriver implements AccountDriver {
 		} finally {
 			turn.signal.removeEventListener('abort', interrupt);
 			this.running.delete(threadId);
+			if (run.turnId) this.past.add(run.turnId);
 		}
+	}
+
+	/** The turn that a message is about; none when that turn is over, even if the thread has a new one. */
+	private runOf(params: Record<string, any>): Running | undefined {
+		return this.past.has(params['turnId'] ?? params['turn']?.id) ? undefined : this.running.get(params['threadId']);
 	}
 
 	private onNotify(method: string, params: Record<string, any>): void {
@@ -288,7 +297,7 @@ export class CodexDriver implements AccountDriver {
 			this.changed();
 			return;
 		}
-		const run = this.running.get(params['threadId']);
+		const run = this.runOf(params);
 		if (!run) return;
 		const { turn } = run;
 		switch (method) {
@@ -382,7 +391,7 @@ export class CodexDriver implements AccountDriver {
 	}
 
 	private async onAsk(method: string, params: Record<string, any>): Promise<unknown> {
-		const run = this.running.get(params['threadId']);
+		const run = this.runOf(params);
 		const item = run?.items.get(params['itemId']);
 		const id = params['itemId'] as string;
 		const valid = () => !this.stopped && !!run && this.running.get(params['threadId']) === run;
