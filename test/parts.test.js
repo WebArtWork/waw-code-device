@@ -162,3 +162,42 @@ test('sharing starts by itself once the connection is back', async () => {
 	await bridge.stop();
 	assert.deepEqual(states, ['starting', 'error', 'on']);
 });
+
+test('an answer survives a failed write, and a lost one is not reported as done', async () => {
+	const run = async (failures) => {
+		const log = [];
+		const statuses = [];
+		let left = failures;
+		const bridge = new RelayBridge({
+			store: {
+				announce: async () => {},
+				removeDevice: async () => {},
+				watchCommands: async (_id, onCommands) => {
+					onCommands([{ id: 'c1', type: 'message', status: 'pending', sessionId: 's_1', text: 'go' }], []);
+					return () => {};
+				},
+				updateCommand: async (_device, _id, change) => void statuses.push(change.status),
+				upsertSession: async () => {},
+				appendLog: async (_device, _session, entries) => {
+					if (entries[0].kind === 'event' && left-- > 0) throw new Error('offline');
+					log.push(...entries.map((entry) => entry.type ?? entry.kind));
+				},
+			},
+			client: {
+				async *sendMessage() {
+					yield { type: 'text', delta: 'Hi' };
+					yield { type: 'done', stopReason: 'end' };
+				},
+			},
+			device: { id: 'd1', name: 'PC', platform: 'Test', agentName: 'Codex' },
+			allowRemoteApprovals: () => false,
+			flushMs: 1,
+		});
+		await bridge.start();
+		await until(() => statuses.length === 2);
+		await bridge.stop();
+		return { log, end: statuses[1] };
+	};
+	assert.deepEqual(await run(2), { log: ['user', 'text', 'done'], end: 'done' });
+	assert.equal((await run(100)).end, 'error');
+});

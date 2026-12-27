@@ -78,7 +78,7 @@ export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
 			const log = under(deviceId, 'sessions', sessionId, 'log');
 			for (let start = 0; start < entries.length; start += BATCH) {
 				const batch = writeBatch(db);
-				for (const entry of entries.slice(start, start + BATCH)) batch.set(doc(log, newId('e')), defined({ ...entry, expireAt: expireAt() }));
+				for (const entry of entries.slice(start, start + BATCH)) batch.set(doc(log, `e${entry.n}`), defined({ ...entry, expireAt: expireAt() }));
 				await batch.commit();
 			}
 		},
