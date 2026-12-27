@@ -1,10 +1,10 @@
 # @wawjs/waw-code-device
 
 Turns a computer or a server into a device for [wawCode](https://code.webart.work). It runs Codex, Claude Code,
-wawCode and local models in the background, and the wawCode app on your PC or phone uses them.
+Grok Build, wawCode and local models in the background, and the wawCode app on your PC or phone uses them.
 
-- **Several accounts:** any number of ChatGPT and Claude subscriptions, each with its own sign-in on this device.
-- **Usage:** how much of each limit is used and when it resets.
+- **Several accounts:** any number of ChatGPT, Claude and Grok subscriptions, each with its own sign-in on this device.
+- **Usage:** how much of each ChatGPT and Claude limit is used and when it resets.
 - **Approvals:** commands and changes wait for you, in the app or on your other devices when you allow it.
 - **No web page, no open port:** everything listens on this computer only and connects out to your account.
 
@@ -42,6 +42,7 @@ service cannot use it: install Node.js for the whole system.
 ```shell
 waw-code-device add codex Work
 waw-code-device add claude Personal
+waw-code-device add grok
 waw-code-device status
 waw-code-device usage
 ```
@@ -49,6 +50,8 @@ waw-code-device usage
 `add` installs the official CLI (a few hundred megabytes, once per kind) and signs you in. On a server you get a
 link to open on any other device. ChatGPT asks for a code this command shows, and device code sign-in must be on in
 ChatGPT's security settings. Claude shows a code that you paste here.
+Grok (SuperGrok or X Premium+) asks for a code this command shows. Grok gives its limits only on its own screen, so
+`usage` cannot show them.
 
 To sign in again, run `waw-code-device login Work`. The sessions stay.
 
@@ -83,6 +86,7 @@ waw-code-device ollama
 waw-code-device model
 waw-code-device model waw-llm-phi:4-mini
 waw-code-device add waw-code
+waw-code-device env waw-code WAW_CODE_PROVIDER=ollama WAW_CODE_MODEL=waw-llm-phi:4-mini
 ```
 
 They need 8 GB of memory and are slow without a graphics card. Use them for small jobs.
@@ -108,5 +112,5 @@ waw-code-device setup
 waw-code-device update
 ```
 
-`waw-code-device update` installs the newest Codex and Claude Code. `waw-code-device setup --remove` stops the device
+`waw-code-device update` installs the newest Codex, Claude Code and Grok Build. `waw-code-device setup --remove` stops the device
 from starting by itself; accounts and projects stay.

@@ -9,6 +9,7 @@ const TOOLS: Record<AccountKind, { package: string; entry: string }> = {
 	codex: { package: '@openai/codex', entry: 'bin/codex.js' },
 	// The wrapper finds the platform's binary by itself, so it works when npm does not run install scripts.
 	claude: { package: '@anthropic-ai/claude-code', entry: 'cli-wrapper.cjs' },
+	grok: { package: '@xai-official/grok', entry: 'bin/grok' },
 };
 
 export interface ToolCommand {
@@ -92,7 +93,7 @@ export function npm(args: string[], timeoutMs = 15 * 60_000): Promise<string> {
 export function accountEnv(set: Record<string, string>, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
 	const clean: Record<string, string> = {};
 	for (const [key, value] of Object.entries(env)) {
-		if (value !== undefined && !/^(OPENAI|CODEX|ANTHROPIC|CLAUDE|CLAUDECODE|WAW_CODE_DEVICE)(_|$)/i.test(key)) clean[key] = value;
+		if (value !== undefined && !/^(OPENAI|CODEX|ANTHROPIC|CLAUDE|CLAUDECODE|GROK|XAI|WAW_CODE_DEVICE)(_|$)/i.test(key)) clean[key] = value;
 	}
 	return { ...clean, ...set };
 }

@@ -8,6 +8,7 @@ import { freePort, Host, type HostAgent } from '@wawjs/ai-host/node';
 import { AccountAgent } from './agent.js';
 import { ClaudeDriver } from './drivers/claude.js';
 import { CodexDriver } from './drivers/codex.js';
+import { GrokDriver } from './drivers/grok.js';
 import type { AccountDriver, AccountStatus, LoginMethod, LoginStep } from './drivers/driver.js';
 import { Link } from './link.js';
 import { Models, type ModelState } from './models.js';
@@ -21,7 +22,8 @@ import type { Usage } from './usage.js';
 /** The desktop app, and the app's development server. */
 export const APP_ORIGINS = ['capacitor-electron://localhost', 'http://localhost:4200'];
 const FIRST_ACCOUNT_PORT = 53211;
-const KIND_TITLES: Record<AccountKind, string> = { codex: 'Codex', claude: 'Claude' };
+const KIND_TITLES: Record<AccountKind, string> = { codex: 'Codex', claude: 'Claude', grok: 'Grok' };
+export const ACCOUNT_KINDS = Object.keys(KIND_TITLES) as AccountKind[];
 
 export class DeviceError extends Error {
 	constructor(
@@ -60,6 +62,8 @@ export interface DeviceState {
 	linkError?: string;
 	/** Why the connection to the other devices does not work. */
 	relayError?: string;
+	/** The kinds of account this version can add. */
+	accountKinds: AccountKind[];
 	accounts: AccountView[];
 	agents: Array<Pick<HostAgent, 'name' | 'title' | 'version' | 'url' | 'token' | 'running' | 'error'>>;
 	models: { running: boolean; models: ModelState[] };
@@ -171,6 +175,7 @@ export class Device {
 			...(this.link.user ? { linked: { email: this.link.user.email } } : {}),
 			...(this.link.error ? { linkError: this.link.error } : {}),
 			...(relayError ? { relayError } : {}),
+			accountKinds: ACCOUNT_KINDS,
 			// In the order they were added, whichever opened first.
 			accounts: this.config.accounts.flatMap(({ id }) => this.accounts.get(id) ?? []).map((account) => this.view(account)),
 			agents: (await this.host.list()).map(({ name, title, version, url, token, running, error }) => ({ name, title, version, url, token, running, ...(error ? { error } : {}) })),
@@ -250,7 +255,7 @@ export class Device {
 	}
 
 	async addAccount(kind: AccountKind, name?: string): Promise<AccountView> {
-		if (!KIND_TITLES[kind]) throw new DeviceError(400, 'An account is codex or claude.');
+		if (!ACCOUNT_KINDS.includes(kind)) throw new DeviceError(400, `An account is one of: ${ACCOUNT_KINDS.join(', ')}.`);
 		const record: AccountRecord = { id: `${kind}-${randomBytes(4).toString('hex')}`, kind, name: this.accountName(name, kind), port: 0, token: newToken() };
 		this.config.accounts.push(record);
 		await this.open(record);
@@ -263,9 +268,9 @@ export class Device {
 		const changed = () => this.onAccount(record.id);
 		const driver =
 			this.options.makeDriver?.(record, folder, changed) ??
-			(record.kind === 'codex'
-				? new CodexDriver(folder, () => this.tools.command('codex'), VERSION, changed)
-				: new ClaudeDriver(folder, () => this.tools.command('claude'), changed));
+			(record.kind === 'claude'
+				? new ClaudeDriver(folder, () => this.tools.command('claude'), changed)
+				: new (record.kind === 'grok' ? GrokDriver : CodexDriver)(folder, () => this.tools.command(record.kind), VERSION, changed));
 		const agent = new AccountAgent({
 			name: this.title(record),
 			version: VERSION,
@@ -372,7 +377,7 @@ export class Device {
 		return this.account(id).driver.refreshUsage();
 	}
 
-	/** Installs the newest Codex and Claude Code. Their running turns are stopped. */
+	/** Installs the newest version of every CLI in use. Their running turns are stopped. */
 	async updateTools(): Promise<Array<{ kind: AccountKind; version?: string }>> {
 		const kinds = [...new Set(this.config.accounts.map((record) => record.kind))];
 		return Promise.all(

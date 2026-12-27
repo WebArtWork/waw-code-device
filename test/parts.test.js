@@ -13,7 +13,7 @@ import { until } from './helpers.js';
 const GB = 1024 ** 3;
 
 test('an account never sees keys or settings of another sign-in', () => {
-	assert.deepEqual(accountEnv({ CODEX_HOME: 'mine' }, { PATH: 'p', OPENAI_API_KEY: 'k', codex_home: 'x', ANTHROPIC_API_KEY: 'k', CLAUDECODE: '1', CLAUDE_CONFIG_DIR: 'x' }), { PATH: 'p', CODEX_HOME: 'mine' });
+	assert.deepEqual(accountEnv({ CODEX_HOME: 'mine' }, { PATH: 'p', OPENAI_API_KEY: 'k', codex_home: 'x', ANTHROPIC_API_KEY: 'k', CLAUDECODE: '1', XAI_API_KEY: 'k', GROK_HOME: 'x', CLAUDE_CONFIG_DIR: 'x' }), { PATH: 'p', CODEX_HOME: 'mine' });
 });
 
 test('usage without numbers is unknown, not zero', () => {

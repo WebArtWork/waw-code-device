@@ -6,6 +6,7 @@ import { serveControl } from '../dist/control.js';
 import { Device } from '../dist/device.js';
 import { ClaudeDriver } from '../dist/drivers/claude.js';
 import { CodexDriver } from '../dist/drivers/codex.js';
+import { GrokDriver } from '../dist/drivers/grok.js';
 import { Models } from '../dist/models.js';
 import { fake, folder, until } from './helpers.js';
 
@@ -18,7 +19,7 @@ async function open(home) {
 		home,
 		link: noLink,
 		models: new Models(() => undefined, async () => Promise.reject(new Error('no Ollama'))),
-		makeDriver: (record, path, changed) => (record.kind === 'codex' ? new CodexDriver(path, fake('codex'), '1', changed) : new ClaudeDriver(path, fake('claude'), changed)),
+		makeDriver: (record, path, changed) => record.kind === 'claude' ? new ClaudeDriver(path, fake('claude'), changed) : new (record.kind === 'grok' ? GrokDriver : CodexDriver)(path, fake(record.kind), '1', changed),
 	});
 	await device.start();
 	return device;
@@ -32,6 +33,9 @@ test('several accounts of each kind, each with its own agent, survive a restart'
 	const work = await device.addAccount('codex', 'Work');
 	const own = await device.addAccount('codex');
 	const claude = await device.addAccount('claude');
+	const grok = await device.addAccount('grok');
+	assert.equal(grok.title, 'Grok: Main');
+	assert.deepEqual((await device.state()).accountKinds, ['codex', 'claude', 'grok']);
 	assert.deepEqual([work.title, own.title, claude.title], ['Codex: Work', 'Codex: Main', 'Claude: Main']);
 	assert.equal(new Set([work.url, own.url, claude.url]).size, 3);
 	await assert.rejects(device.addAccount('codex', 'work'), /already/);
@@ -50,10 +54,10 @@ test('several accounts of each kind, each with its own agent, survive a restart'
 	device = await open(home);
 	const state = await device.state();
 	assert.equal(state.name, 'Test PC');
-	assert.deepEqual(state.accounts.map((a) => [a.id, a.url]), [work, own, claude].map((a) => [a.id, a.url]));
+	assert.deepEqual(state.accounts.map((a) => [a.id, a.url]), [work, own, claude, grok].map((a) => [a.id, a.url]));
 	await until(async () => (await device.state()).accounts[0].state === 'ready');
 	await device.removeAccount(work.id);
-	assert.equal((await device.state()).accounts.length, 2);
+	assert.equal((await device.state()).accounts.length, 3);
 	await assert.rejects(access(join(home, 'accounts', work.id)));
 });
 
