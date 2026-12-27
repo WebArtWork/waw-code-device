@@ -69,7 +69,7 @@ function serve() {
 	}
 
 	const methods = {
-		initialize: () => ({ protocolVersion: 1, authMethods: [...(existsSync(auth) ? [{ id: 'cached_token' }] : []), { id: 'grok.com' }], agentCapabilities: { loadSession: true, sessionCapabilities: existsSync(join(home, 'no-resume')) ? {} : { resume: {} } }, _meta: { modelState: models } }),
+		initialize: () => existsSync(join(home, 'slow')) ? new Promise(() => undefined) : ({ protocolVersion: 1, authMethods: [...(existsSync(auth) ? [{ id: 'cached_token' }] : []), { id: 'grok.com' }], agentCapabilities: { loadSession: true, sessionCapabilities: existsSync(join(home, 'no-resume')) ? {} : { resume: {} } }, _meta: { modelState: models } }),
 		authenticate: ({ methodId }) => {
 			// Any other method would open a sign-in page.
 			if (methodId !== 'cached_token') process.exit(8);

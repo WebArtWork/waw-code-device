@@ -163,8 +163,9 @@ export class GrokDriver implements AccountDriver {
 		this.preferred = state?.currentModelId ?? this.list[0]!.id;
 	}
 
-	private async connect(cwd: string, handlers: ConstructorParameters<typeof Rpc>[2]): Promise<Opened> {
+	private async connect(cwd: string, handlers: ConstructorParameters<typeof Rpc>[2], signal?: AbortSignal): Promise<Opened> {
 		if (this.stopped) throw new Error('This account is stopped.');
+		if (signal?.aborted) throw new Error('Stopped.');
 		const rpc: Rpc = new Rpc(this.command(), this.env(), { ...handlers, exit: (why) => (this.open.delete(rpc), handlers.exit(why)) }, {
 			name: 'Grok',
 			args: ['agent', '--no-leader', 'stdio'],
@@ -172,6 +173,9 @@ export class GrokDriver implements AccountDriver {
 			cwd,
 		});
 		this.open.add(rpc);
+		// A stop does not wait for a CLI that is still starting.
+		const abort = () => rpc.close();
+		signal?.addEventListener('abort', abort, { once: true });
 		try {
 			const hello = await rpc.request<Params>('initialize', {
 				protocolVersion: 1,
@@ -185,6 +189,8 @@ export class GrokDriver implements AccountDriver {
 		} catch (error) {
 			rpc.close();
 			throw error;
+		} finally {
+			signal?.removeEventListener('abort', abort);
 		}
 	}
 
@@ -384,7 +390,7 @@ export class GrokDriver implements AccountDriver {
 				},
 				answer: onAsk,
 				exit: () => undefined,
-			});
+			}, turn.signal);
 			if (turn.signal.aborted) return {};
 			const { rpc } = opened;
 			const session = await this.sessionOf(turn, opened);

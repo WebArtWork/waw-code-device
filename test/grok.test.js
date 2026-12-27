@@ -119,6 +119,17 @@ for (const text of ['wait', 'stuck']) {
 	});
 }
 
+test('stopping does not wait for a Grok that is still starting', async (t) => {
+	const { agent, login } = await signedIn(t);
+	await writeFile(join(login, 'slow'), '');
+	const stop = new AbortController();
+	setTimeout(() => stop.abort(), 300);
+	const started = Date.now();
+	const events = await collect(agent.send(await agent.createSession(), 'hi', { signal: stop.signal }));
+	assert.equal(find(events, 'done').stopReason, 'cancelled');
+	assert.ok(Date.now() - started < 5000);
+});
+
 test('a crash, a refusal and a lost sign-in of Grok are said, and only the last one asks to sign in', async (t) => {
 	const { agent, driver, login, home } = await signedIn(t);
 	const problem = async (text) => find(await collect(agent.send(await agent.createSession(), text)), 'error').message;
