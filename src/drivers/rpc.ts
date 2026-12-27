@@ -13,8 +13,18 @@ export class RpcError extends Error {
 	}
 }
 
-/** `codex app-server` over its standard input and output: one JSON message per line. */
-export class CodexRpc {
+/** How one CLI speaks JSON-RPC. */
+export interface Dialect {
+	/** What the CLI is called in messages. */
+	name: string;
+	args: string[];
+	/** Sent as `jsonrpc` with every message; Codex wants none. */
+	version?: string;
+	cwd?: string;
+}
+
+/** A CLI over its standard input and output: one JSON message per line. */
+export class Rpc {
 	private readonly child: ChildProcess;
 	private readonly waiting = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
 	private next = 0;
@@ -30,9 +40,11 @@ export class CodexRpc {
 			answer: (method: string, params: Params) => Promise<unknown>;
 			exit: (why: string) => void;
 		},
+		private readonly dialect: Dialect,
 	) {
-		this.child = spawn(command.file, [...command.args, '-c', 'cli_auth_credentials_store="file"', 'app-server'], {
+		this.child = spawn(command.file, [...command.args, ...dialect.args], {
 			env,
+			...(dialect.cwd ? { cwd: dialect.cwd } : {}),
 			windowsHide: true,
 			detached: process.platform !== 'win32',
 			stdio: ['pipe', 'pipe', 'pipe'],
@@ -41,23 +53,24 @@ export class CodexRpc {
 		this.child.stderr!.on('data', (data: Buffer) => (this.lastError = `${this.lastError}${data}`.slice(-2000)));
 		this.child.stdin!.on('error', () => undefined);
 		this.child.on('error', (error) => this.end(error.message));
-		this.child.on('exit', (code) => this.end(`Codex stopped (code ${code}). ${this.lastError.trim().split('\n').at(-1) ?? ''}`.trim()));
+		this.child.on('exit', (code) => this.end(`${dialect.name} stopped (code ${code}). ${this.lastError.trim().split('\n').at(-1) ?? ''}`.trim()));
 	}
 
 	get closed(): boolean {
 		return this.ended;
 	}
 
+	/** `timeoutMs` 0 waits as long as the CLI runs. */
 	request<T = any>(method: string, params?: Params, timeoutMs = 60_000): Promise<T> {
-		if (this.ended) return Promise.reject(new Error('Codex is not running.'));
+		if (this.ended) return Promise.reject(new Error(`${this.dialect.name} is not running.`));
 		const id = ++this.next;
 		return new Promise<T>((resolve, reject) => {
-			const timer = setTimeout(() => {
+			const timer = timeoutMs > 0 && setTimeout(() => {
 				this.waiting.delete(id);
-				reject(new Error(`Codex did not answer ${method}.`));
+				reject(new Error(`${this.dialect.name} did not answer ${method}.`));
 			}, timeoutMs);
 			const settle = <A>(then: (value: A) => void) => (value: A) => {
-				clearTimeout(timer);
+				if (timer) clearTimeout(timer);
 				then(value);
 			};
 			this.waiting.set(id, { resolve: settle(resolve), reject: settle(reject) });
@@ -65,8 +78,8 @@ export class CodexRpc {
 		});
 	}
 
-	notify(method: string): void {
-		this.write({ method });
+	notify(method: string, params?: Params): void {
+		this.write({ method, ...(params ? { params } : {}) });
 	}
 
 	close(): void {
@@ -74,9 +87,9 @@ export class CodexRpc {
 		killTree(this.child);
 	}
 
-	private write(message: unknown): void {
+	private write(message: object): void {
 		if (this.ended) return;
-		this.child.stdin!.write(`${JSON.stringify(message)}\n`);
+		this.child.stdin!.write(`${JSON.stringify(this.dialect.version ? { jsonrpc: this.dialect.version, ...message } : message)}\n`);
 	}
 
 	private end(why: string): void {

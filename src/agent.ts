@@ -54,7 +54,7 @@ export interface TurnResult {
 	usage?: { inputTokens: number; outputTokens: number };
 }
 
-/** What runs the turns: the Codex or the Claude CLI under one account. */
+/** What runs the turns: the Codex, Claude or Grok CLI under one account. */
 export interface TurnDriver {
 	readonly provider: string;
 	defaultModel(): string;

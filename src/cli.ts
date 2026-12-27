@@ -25,11 +25,12 @@ const HELP = `waw-code-device ${VERSION}: this computer or server as a wawCode d
 
   waw-code-device add codex [name]         add a ChatGPT account (installs Codex)
   waw-code-device add claude [name]        add a Claude account (installs Claude Code)
+  waw-code-device add grok [name]          add a SuperGrok or X Premium+ account (installs Grok Build)
   waw-code-device login <account>          sign in, or sign in again (--browser, --code)
   waw-code-device usage                    how much of each limit is used
   waw-code-device logout <account>
   waw-code-device remove <account>         sign out and delete its sessions
-  waw-code-device update                   the newest Codex and Claude Code
+  waw-code-device update                   the newest Codex, Claude Code and Grok Build
 
   waw-code-device add waw-code             wawCode itself, for an API key or local models
   waw-code-device env waw-code NAME=VALUE
@@ -192,7 +193,7 @@ async function login(account: AccountView, args: string[]): Promise<void> {
 	const step = await client.call<{ url: string; code?: string; needsCode?: boolean }>('POST', `${pathOf(account)}/login`, { method: browser ? 'browser' : 'code' });
 	console.log(`Open this page and sign in:\n\n${step.url}\n`);
 	if (step.code) console.log(`Enter this code there: ${step.code}\n`);
-	// Claude Code opens the browser by itself.
+	// Claude Code and Grok open the browser by themselves.
 	if (browser && account.kind === 'codex') openBrowser(step.url);
 	const waiting = new AbortController();
 	if (step.needsCode) {
@@ -226,16 +227,19 @@ async function login(account: AccountView, args: string[]): Promise<void> {
 	}
 }
 
+const CLI_NAMES: Record<string, string | undefined> = { codex: 'Codex', claude: 'Claude Code', grok: 'Grok Build' };
+
 async function add(args: string[]): Promise<void> {
 	const [what, ...name] = args.filter((arg) => !arg.startsWith('--'));
-	if (what !== 'codex' && what !== 'claude') {
-		if (!what) throw new Error('Add what? codex, claude or waw-code.');
+	const cli = what === undefined ? undefined : CLI_NAMES[what];
+	if (!cli) {
+		if (!what) throw new Error('Add what? codex, claude, grok or waw-code.');
 		console.log(`Installing ${what}...`);
 		await client.call('POST', `/agents/${encodeURIComponent(what)}`);
 		return console.log('Installed and running.');
 	}
 	let account = await client.call<AccountView>('POST', '/accounts', { kind: what, ...(name.length ? { name: name.join(' ') } : {}) });
-	if (account.state === 'installing') console.log(`Installing ${what === 'codex' ? 'Codex' : 'Claude Code'} (a few hundred megabytes)...`);
+	if (account.state === 'installing') console.log(`Installing ${cli} (a few hundred megabytes)...`);
 	while (account.state === 'installing' || account.state === 'starting') {
 		await wait(1500);
 		account = await findAccount(account.id);

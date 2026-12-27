@@ -1,6 +1,6 @@
 # Agent Guide: waw-code-device
 
-`@wawjs/waw-code-device` makes a computer or a server a wawCode device: several Codex and Claude accounts, wawCode
+`@wawjs/waw-code-device` makes a computer or a server a wawCode device: several Codex, Claude and Grok accounts, wawCode
 itself and local models, behind the agent API of `@wawjs/ai-core`, and linked to the person's other devices.
 
 - Repository: https://github.com/WebArtWork/waw-code-device
@@ -14,8 +14,9 @@ itself and local models, behind the agent API of `@wawjs/ai-core`, and linked to
 | `src/device.ts` | `Device`: accounts, their agent servers, agents of `@wawjs/ai-host`, models, and which agents are shared over the relay. |
 | `src/control.ts` | The control API on 127.0.0.1 (port 53200, or another when taken) with the token of `<home>/control.json`. |
 | `src/agent.ts` | `AccountAgent`: turns of a CLI translated to the events of `ai-core`; sessions and projects are its stores. |
-| `src/drivers/codex.ts`, `codex-rpc.ts` | `codex app-server` over stdio, with a `CODEX_HOME` per account. |
+| `src/drivers/codex.ts`, `rpc.ts` | `codex app-server` over stdio, with a `CODEX_HOME` per account. |
 | `src/drivers/claude.ts`, `claude-approvals.ts` | `claude -p` per turn with a `CLAUDE_CONFIG_DIR` per account; approvals come through a small MCP server on 127.0.0.1. |
+| `src/drivers/grok.ts`, `rpc.ts` | `grok agent stdio` (Agent Client Protocol), one process per turn, with a `GROK_HOME` per account. Its config keeps out what is set up for Claude and Cursor on the computer. |
 | `src/usage.ts` | Limits of both subscriptions in one shape. |
 | `src/link.ts` | The device's own Google sign-in to the wawCode account, kept in `<home>/link.json`. |
 | `src/relay/` | The host side of the relay. `model.ts` and `bridge.ts` follow `src/app/feature/relay/` of the app: change both. |
@@ -37,3 +38,13 @@ itself and local models, behind the agent API of `@wawjs/ai-core`, and linked to
 - `npm test` builds and runs everything without network or real accounts. Try a change of a driver with the real CLI
   too and say so in the pull request.
 - Pull requests only, with a changeset. Nobody publishes or tags by hand after the first release.
+
+## Subscriptions that are not here, and why (checked 2026-12-27)
+
+- **Google AI Pro (Gemini CLI):** Google's terms forbid other software to use its sign-in.
+- **GitHub Copilot:** its CLI 1.0.129 answered in a new, empty account folder, so accounts cannot be kept apart, and it
+  runs the hooks of a cloned repository without asking, also with `disableAllHooks` in the account's settings.
+- **Cursor and Mistral Vibe:** both speak the Agent Client Protocol officially, but do not come from npm. They need an
+  installer of their own, and a check that several accounts stay apart.
+
+Before adding one: official support for other clients, a folder per account, and a repository with hostile settings.

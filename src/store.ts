@@ -58,7 +58,7 @@ export async function writeJson(file: string, value: unknown): Promise<void> {
 	}
 }
 
-export type AccountKind = 'codex' | 'claude';
+export type AccountKind = 'codex' | 'claude' | 'grok';
 
 export interface AccountRecord {
 	id: string;

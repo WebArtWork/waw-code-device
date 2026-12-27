@@ -4,7 +4,7 @@ import type { ModelInfo } from '@wawjs/ai-core';
 import type { Turn, TurnResult } from '../agent.js';
 import { accountEnv, type ToolCommand } from '../tools.js';
 import { usageFromCodex, type Usage } from '../usage.js';
-import { CodexRpc, RpcError } from './codex-rpc.js';
+import { Rpc, RpcError } from './rpc.js';
 import type { AccountDriver, AccountStatus, LoginMethod, LoginStep } from './driver.js';
 import { Threads } from './threads.js';
 
@@ -33,8 +33,8 @@ export function reviewTarget(text: string): Record<string, unknown> | undefined 
 /** A ChatGPT account in Codex, through `codex app-server` with a CODEX_HOME of its own. */
 export class CodexDriver implements AccountDriver {
 	readonly provider = 'codex';
-	private rpc?: CodexRpc;
-	private opening?: Promise<CodexRpc>;
+	private rpc?: Rpc;
+	private opening?: Promise<Rpc>;
 	private account: AccountStatus = { state: 'starting' };
 	private limits?: Usage;
 	private step?: LoginStep & { id: string };
@@ -75,7 +75,7 @@ export class CodexDriver implements AccountDriver {
 	}
 
 	/** The running app-server, started again when it stopped. */
-	private open(): Promise<CodexRpc> {
+	private open(): Promise<Rpc> {
 		if (this.stopped) return Promise.reject(new Error('This account is stopped.'));
 		if (this.rpc && !this.rpc.closed) return Promise.resolve(this.rpc);
 		return (this.opening ??= (async () => {
@@ -84,7 +84,7 @@ export class CodexDriver implements AccountDriver {
 			if (this.stopped) throw new Error('This account is stopped.');
 			this.loaded.clear();
 			this.past.clear();
-			const rpc: CodexRpc = new CodexRpc(this.command(), accountEnv({ CODEX_HOME: home }), {
+			const rpc: Rpc = new Rpc(this.command(), accountEnv({ CODEX_HOME: home }), {
 				notify: (method, params) => this.onNotify(method, params),
 				answer: (method, params) => this.onAsk(method, params),
 				exit: (why) => {
@@ -93,7 +93,7 @@ export class CodexDriver implements AccountDriver {
 					for (const run of this.running.values()) run.finish({ error: why });
 					if (!this.stopped) this.set({ ...this.account, state: 'error', error: why });
 				},
-			});
+			}, { name: 'Codex', args: ['-c', 'cli_auth_credentials_store="file"', 'app-server'] });
 			this.rpc = rpc;
 			await rpc.request('initialize', {
 				clientInfo: { name: 'waw_code_device', title: 'wawCode device', version: this.version },
@@ -198,7 +198,7 @@ export class CodexDriver implements AccountDriver {
 
 	// Turns
 
-	private async threadOf(turn: Turn, rpc: CodexRpc): Promise<string> {
+	private async threadOf(turn: Turn, rpc: Rpc): Promise<string> {
 		const settings = {
 			cwd: turn.cwd,
 			// Everything but plain reading asks the person, as wawCode does; what they allow still runs in Codex's sandbox.
