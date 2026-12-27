@@ -133,3 +133,25 @@ test('an answer after the turn was stopped is not remembered', async (t) => {
 	assert.ok(find(again, 'approval_request'));
 	assert.equal(find(again, 'tool_result').isError, true);
 });
+
+test('a turn stopped while it is prepared never reaches Codex', async (t) => {
+	const { driver } = await signedIn(t);
+	const stop = new AbortController();
+	const cwd = await folder(t);
+	const said = [];
+	const turn = driver.turn({ sessionId: 's_1', text: 'hello', model: 'default', cwd, signal: stop.signal, newMessage: () => {}, say: (text) => said.push(text), toolCall: () => {}, toolResult: () => {}, ask: async () => ({ approved: false }) });
+	stop.abort();
+	assert.deepEqual(await turn, {});
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.deepEqual(said, []);
+});
+
+test('the default model is known with the first list of models', async (t) => {
+	const { agent, driver } = await signedIn(t);
+	await until(() => driver.status().state === 'ready');
+	driver.list = undefined;
+	driver.preferred = 'default';
+	const models = await agent.models();
+	assert.equal(models.default, 'gpt-b');
+	assert.deepEqual(models.models.map((model) => model.id), ['gpt-a', 'gpt-b']);
+});

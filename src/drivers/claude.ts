@@ -235,6 +235,11 @@ export class ClaudeDriver implements AccountDriver {
 			const { approved, reason } = await turn.ask(question(tool, input, toolUseId || randomUUID()));
 			return approved ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: `The person refused this${reason ? `: ${reason}` : ''}.` };
 		});
+		if (turn.signal.aborted) {
+			// Stopped while it was being prepared: the prompt is not sent.
+			approvals.close();
+			return {};
+		}
 		const child = this.spawn(
 			[
 				'-p',

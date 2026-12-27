@@ -114,8 +114,9 @@ export class AccountAgent extends Agent {
 	}
 
 	override async models(): Promise<ModelList> {
-		const id = this.driver.defaultModel();
 		const models = await this.driver.models().catch(() => [] as ModelInfo[]);
+		// Read after the list, which is what tells the default.
+		const id = this.driver.defaultModel();
 		return {
 			schemaVersion: SCHEMA_VERSION,
 			provider: this.driver.provider,

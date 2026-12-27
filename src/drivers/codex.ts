@@ -233,6 +233,8 @@ export class CodexDriver implements AccountDriver {
 		const rpc = await this.open();
 		await mkdir(turn.cwd, { recursive: true });
 		const threadId = await this.threadOf(turn, rpc);
+		// Stopped while it was being prepared: the prompt is not sent.
+		if (turn.signal.aborted) return {};
 		const finished = new Promise<TurnResult>((resolve) => {
 			this.running.set(threadId, { turn, finish: resolve, streamed: new Set(), items: new Map(), pending: new Set() });
 		});
