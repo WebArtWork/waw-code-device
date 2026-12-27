@@ -43,6 +43,7 @@ test('a member gets a chat without tools, and only with a model that is there', 
 	assert.equal(textIn(await events), 'answer 1');
 	await assert.rejects(members.approve(), /nothing to approve/);
 	await assert.rejects(collect(members.sendMessage(session.id, 'x'.repeat(MAX_MEMBER_PROMPT + 1))), /at most/);
+	await assert.rejects(collect(members.sendMessage(session.id, 'я'.repeat(MAX_MEMBER_PROMPT))), /too long for the model/);
 });
 
 test('one turn at a time, in order; a stopped one does not let the others pass', async (t) => {

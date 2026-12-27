@@ -88,6 +88,7 @@ export class MemberChat implements BridgeClient {
 
 	async *sendMessage(id: string, text: string, signal?: AbortSignal): AsyncGenerator<Event> {
 		if (text.length > MAX_MEMBER_PROMPT) throw new Error(`A message has at most ${MAX_MEMBER_PROMPT} characters here.`);
+		if (tokens(text) > CONTEXT - RESERVED) throw new Error('This message is too long for the model. Send a shorter one.');
 		if (this.turns.has(id)) throw new Error('This session is still answering.');
 		if (this.turns.size >= MAX_WAITING) throw new Error('Too many people wait for this computer. Try again later.');
 		const controller = new AbortController();
