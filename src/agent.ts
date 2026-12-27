@@ -27,6 +27,8 @@ export interface AskRequest {
 	input: Record<string, unknown>;
 	access: Access[];
 	summary: string;
+	/** False once the CLI that asked is gone: an answer then allows nothing, now or later. */
+	valid: () => boolean;
 }
 
 /** One turn as a driver sees it: what to do, and where to put what the CLI says. */
@@ -187,6 +189,7 @@ export class AccountAgent extends Agent {
 			push(part);
 		};
 
+		let result: TurnResult | undefined;
 		const turn: Turn = {
 			sessionId: id,
 			text,
@@ -204,7 +207,7 @@ export class AccountAgent extends Agent {
 			},
 			toolCall: (raw, tool, input) => toolCall(safeId(raw), tool, input),
 			toolResult: (raw, output, isError) => toolResult(safeId(raw), output, isError),
-			ask: async ({ id: raw, tool, input, access, summary }) => {
+			ask: async ({ id: raw, tool, input, access, summary, valid }) => {
 				const callId = safeId(raw);
 				toolCall(callId, tool, input);
 				if (signal.aborted) return { approved: false, reason: 'the turn was cancelled' };
@@ -213,8 +216,8 @@ export class AccountAgent extends Agent {
 				const request = { sessionId: id, callId, tool, input, access, summary };
 				push({ type: 'approval_request', callId, tool, input, access, summary });
 				const decision = await options.approve(request).catch(() => ({ approved: false, reason: 'the approval failed', remember: false }));
-				// An answer that comes after the turn was stopped allows nothing, now or later.
-				const approved = decision.approved && !signal.aborted;
+				// An answer that comes after the turn or the account was stopped allows nothing, now or later.
+				const approved = decision.approved && !signal.aborted && !result && valid();
 				if (approved && decision.remember) allowed.add(tool);
 				return { approved, ...(decision.reason ? { reason: decision.reason } : {}) };
 			},
@@ -224,7 +227,6 @@ export class AccountAgent extends Agent {
 			session.messages.push({ id: newId('m'), role: 'user', content: [{ type: 'text', text }], createdAt: time() });
 			session.title ??= titleOf(text);
 			await save();
-			let result: TurnResult | undefined;
 			const running = (signal.aborted ? Promise.resolve<TurnResult>({}) : this.driver.turn(turn))
 				.catch((error: unknown): TurnResult => ({ error: error instanceof Error ? error.message : String(error) }))
 				.then((value) => {

@@ -75,6 +75,7 @@ export class CodexRpc {
 	}
 
 	private write(message: unknown): void {
+		if (this.ended) return;
 		this.child.stdin!.write(`${JSON.stringify(message)}\n`);
 	}
 
@@ -87,6 +88,8 @@ export class CodexRpc {
 	}
 
 	private read(line: string): void {
+		// A stopped process may still say something: it must not reach the turns of the next one.
+		if (this.ended) return;
 		let message: { id?: number | string; method?: string; params?: Params; result?: unknown; error?: { code: number; message: string } };
 		try {
 			message = JSON.parse(line);

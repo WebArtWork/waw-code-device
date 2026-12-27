@@ -167,3 +167,17 @@ test('stopping during the start leaves no Codex behind, and it can start again',
 	await driver.start();
 	assert.equal(driver.status().state, 'ready');
 });
+
+test('an answer after the account was stopped is not remembered', async (t) => {
+	const { agent, driver } = await signedIn(t);
+	const session = await agent.createSession();
+	const late = async () => {
+		await driver.stop();
+		await driver.start();
+		return { approved: true, remember: true };
+	};
+	await collect(agent.send(session, 'one', { approve: late }));
+	const again = await collect(agent.send(session, 'two', { approve: no }));
+	assert.ok(find(again, 'approval_request'));
+	assert.equal(find(again, 'tool_result').isError, true);
+});

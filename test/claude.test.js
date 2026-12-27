@@ -124,3 +124,17 @@ test('a stopped account takes no turns until it is started again', async (t) => 
 	const events = await collect(agent.send(session, 'two', { approve: yes }));
 	assert.equal(find(events, 'tool_result').isError, false);
 });
+
+test('an answer after the account was stopped is not remembered', async (t) => {
+	const { agent, driver } = await setup(t, true);
+	const session = await agent.createSession();
+	const late = async () => {
+		await driver.stop();
+		await driver.start();
+		return { approved: true, remember: true };
+	};
+	await collect(agent.send(session, 'one', { approve: late }));
+	const again = await collect(agent.send(session, 'two', { approve: no }));
+	assert.ok(find(again, 'approval_request'));
+	assert.equal(find(again, 'tool_result').isError, true);
+});

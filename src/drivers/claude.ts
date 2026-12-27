@@ -242,7 +242,7 @@ export class ClaudeDriver implements AccountDriver {
 		await mkdir(turn.cwd, { recursive: true });
 		if (over()) return {};
 		const approvals = await this.approvals.open(async ({ tool, input, toolUseId }) => {
-			const { approved, reason } = await turn.ask(question(tool, input, toolUseId || randomUUID()));
+			const { approved, reason } = await turn.ask({ ...question(tool, input, toolUseId || randomUUID()), valid: () => !over() });
 			return approved && !over() ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: `The person refused this${reason ? `: ${reason}` : ''}.` };
 		});
 		if (over()) {
@@ -413,7 +413,7 @@ const NAMES: Record<string, string> = {
 export const toolName = (name: string) => NAMES[name] ?? name;
 
 /** What the person is asked, in words. */
-export function question(name: string, input: Record<string, unknown>, id: string): AskRequest {
+export function question(name: string, input: Record<string, unknown>, id: string): Omit<AskRequest, 'valid'> {
 	const tool = toolName(name);
 	const text = (key: string) => (typeof input[key] === 'string' ? (input[key] as string) : '');
 	const file = text('file_path') || text('notebook_path') || text('path');

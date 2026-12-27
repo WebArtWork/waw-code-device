@@ -385,13 +385,14 @@ export class CodexDriver implements AccountDriver {
 		const run = this.running.get(params['threadId']);
 		const item = run?.items.get(params['itemId']);
 		const id = params['itemId'] as string;
+		const valid = () => !this.stopped && !!run && this.running.get(params['threadId']) === run;
 		switch (method) {
 			case 'item/commandExecution/requestApproval': {
 				if (!run) return { decision: 'cancel' };
 				const network = params['networkApprovalContext'];
 				const command = params['command'] ?? item?.['command'] ?? '';
 				const summary = network ? `Connect to ${network.host ?? 'the network'}: ${command}` : `Run ${command}${params['reason'] ? ` (${params['reason']})` : ''}`;
-				const { approved } = await run.turn.ask({ id, tool: 'shell', input: { command, cwd: params['cwd'] ?? run.turn.cwd }, access: network ? ['execute', 'network'] : ['execute'], summary });
+				const { approved } = await run.turn.ask({ id, tool: 'shell', input: { command, cwd: params['cwd'] ?? run.turn.cwd }, access: network ? ['execute', 'network'] : ['execute'], summary, valid });
 				return { decision: approved ? 'accept' : 'decline' };
 			}
 			case 'item/fileChange/requestApproval': {
@@ -404,6 +405,7 @@ export class CodexDriver implements AccountDriver {
 					input: call?.input ?? {},
 					access: ['write'],
 					summary: `Change ${files.join(', ') || 'files'}${params['grantRoot'] ? ` and allow writing in ${params['grantRoot']}` : ''}`,
+					valid,
 				});
 				return { decision: approved ? 'accept' : 'decline' };
 			}
@@ -415,6 +417,7 @@ export class CodexDriver implements AccountDriver {
 					input: { permissions: params['permissions'] ?? {} },
 					access: ['write', 'network'],
 					summary: params['reason'] ?? 'Give Codex more permissions for this turn',
+					valid,
 				});
 				return { permissions: approved ? params['permissions'] : {}, scope: 'turn' };
 			}
