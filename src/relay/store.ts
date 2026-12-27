@@ -7,6 +7,8 @@ export type Failure = (error: unknown) => void;
 export type DeviceRecord = Omit<RelayDevice, 'lastSeen'> & {
 	/** Groups the agents of one computer. */
 	machineId?: string;
+	/** The longest prompt the device takes; also says it lets another device refuse an approval. */
+	maxPrompt?: number;
 	/** The account's limits as JSON (see usage.ts), for the other devices' screens. */
 	usage?: string;
 };

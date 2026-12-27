@@ -27,7 +27,7 @@ export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
 					agentName: device.agentName.slice(0, 80),
 					allowRemoteApprovals: device.allowRemoteApprovals,
 					lastSeen: serverTimestamp(),
-					...(withExtras ? { machineId: device.machineId, usage: device.usage } : {}),
+					...(withExtras ? { machineId: device.machineId, usage: device.usage, maxPrompt: device.maxPrompt } : {}),
 				});
 				// An update of a missing document fails, which is how a removal on another device is noticed.
 				if (listed.has(device.id)) await updateDoc(target, data);
