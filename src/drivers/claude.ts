@@ -47,6 +47,7 @@ export class ClaudeDriver implements AccountDriver {
 	private readonly approvals = new ClaudeApprovals();
 	/** Counts the stops, so that a turn that was still being prepared then does not start after one. */
 	private stops = 0;
+	private stopped = false;
 
 	constructor(
 		private readonly folder: string,
@@ -106,6 +107,7 @@ export class ClaudeDriver implements AccountDriver {
 	}
 
 	async start(): Promise<void> {
+		this.stopped = false;
 		try {
 			await this.readAccount();
 		} catch (error) {
@@ -115,6 +117,7 @@ export class ClaudeDriver implements AccountDriver {
 
 	async stop(): Promise<void> {
 		this.stops++;
+		this.stopped = true;
 		await this.cancelLogin();
 		for (const child of this.turns) killTree(child);
 		await this.approvals.stop();
@@ -229,6 +232,7 @@ export class ClaudeDriver implements AccountDriver {
 	}
 
 	async turn(turn: Turn): Promise<TurnResult> {
+		if (this.stopped) return { error: 'This account is stopped, for example for an update. Try again in a moment.' };
 		if (this.account.state !== 'ready') {
 			return { error: this.account.state === 'error' ? (this.account.error ?? 'Claude Code is not running.') : 'Sign in to this Claude account first.' };
 		}

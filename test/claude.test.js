@@ -112,3 +112,15 @@ test('a turn that is being prepared does not start after the account is stopped'
 	assert.deepEqual(await turn, {});
 	assert.deepEqual(said, []);
 });
+
+test('a stopped account takes no turns until it is started again', async (t) => {
+	const { driver, agent } = await setup(t, true);
+	const session = await agent.createSession();
+	await driver.stop();
+	const refused = await collect(agent.send(session, 'one', { approve: yes }));
+	assert.match(find(refused, 'error').message, /stopped/);
+	assert.equal(find(refused, 'approval_request'), undefined);
+	await driver.start();
+	const events = await collect(agent.send(session, 'two', { approve: yes }));
+	assert.equal(find(events, 'tool_result').isError, false);
+});
