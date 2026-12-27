@@ -79,6 +79,7 @@ export class CodexDriver implements AccountDriver {
 		return (this.opening ??= (async () => {
 			const home = join(this.folder, 'login');
 			await mkdir(home, { recursive: true, mode: 0o700 });
+			if (this.stopped) throw new Error('This account is stopped.');
 			this.loaded.clear();
 			const rpc: CodexRpc = new CodexRpc(this.command(), accountEnv({ CODEX_HOME: home }), {
 				notify: (method, params) => this.onNotify(method, params),
@@ -106,13 +107,15 @@ export class CodexDriver implements AccountDriver {
 			await this.open();
 			await this.readAccount();
 		} catch (error) {
-			this.set({ state: 'error', error: message(error) });
+			if (!this.stopped) this.set({ state: 'error', error: message(error) });
 		}
 	}
 
 	async stop(): Promise<void> {
 		this.stopped = true;
 		this.rpc?.close();
+		// A start that is still under way ends without a process.
+		await this.opening?.catch(() => undefined);
 		this.rpc = undefined;
 	}
 

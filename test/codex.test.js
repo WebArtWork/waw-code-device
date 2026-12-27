@@ -155,3 +155,15 @@ test('the default model is known with the first list of models', async (t) => {
 	assert.equal(models.default, 'gpt-b');
 	assert.deepEqual(models.models.map((model) => model.id), ['gpt-a', 'gpt-b']);
 });
+
+test('stopping during the start leaves no Codex behind, and it can start again', async (t) => {
+	const { driver } = await signedIn(t);
+	await driver.stop();
+	const starting = driver.start();
+	await driver.stop();
+	await starting;
+	assert.equal(driver.rpc, undefined);
+	assert.notEqual(driver.status().state, 'error');
+	await driver.start();
+	assert.equal(driver.status().state, 'ready');
+});
