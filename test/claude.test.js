@@ -99,3 +99,16 @@ test('questions are in words', () => {
 	assert.equal(question('Write', { file_path: 'a.ts' }, '1').summary, 'Change a.ts');
 	assert.deepEqual(question('WebFetch', { url: 'https://x.y' }, '1').access, ['network']);
 });
+
+test('a turn that is being prepared does not start after the account is stopped', async (t) => {
+	const { driver } = await setup(t, true);
+	let release;
+	const held = new Promise((resolve) => (release = resolve));
+	driver.threads.get = async () => void (await held);
+	const said = [];
+	const turn = driver.turn({ sessionId: 's_1', text: 'hello', model: 'default', cwd: await folder(t), signal: new AbortController().signal, newMessage: () => {}, say: (text) => said.push(text), toolCall: () => {}, toolResult: () => {}, ask: async () => ({ approved: true }) });
+	await driver.stop();
+	release();
+	assert.deepEqual(await turn, {});
+	assert.deepEqual(said, []);
+});

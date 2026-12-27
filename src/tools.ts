@@ -99,21 +99,22 @@ export function accountEnv(set: Record<string, string>, env: NodeJS.ProcessEnv =
 
 /** Ends a process and everything it started. */
 export function killTree(child: ChildProcess): void {
-	if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+	if (!child.pid) return;
+	const ended = () => child.exitCode !== null || child.signalCode !== null;
 	if (process.platform === 'win32') {
+		if (ended()) return;
 		spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' }).on('error', () => child.kill());
 		return;
 	}
 	const signal = (name: NodeJS.Signals) => {
 		try {
 			// The CLIs start in a process group of their own (detached), so their commands end with them.
+			// The group can outlive the CLI itself, so it is asked even when the CLI has ended.
 			process.kill(-child.pid!, name);
 		} catch {
-			child.kill(name);
+			if (!ended()) child.kill(name);
 		}
 	};
 	signal('SIGINT');
-	setTimeout(() => {
-		if (child.exitCode === null && child.signalCode === null) signal('SIGKILL');
-	}, 4000).unref();
+	setTimeout(() => signal('SIGKILL'), 4000).unref();
 }

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { readLinkCode } from '../dist/link.js';
 import { fit, LOCAL_MODELS, Models, ollamaUrl } from '../dist/models.js';
 import { RelayBridge } from '../dist/relay/bridge.js';
 import { DeviceRemoved } from '../dist/relay/store.js';
 import { nodeForService, systemUnit, userAutostart } from '../dist/service.js';
-import { accountEnv } from '../dist/tools.js';
+import { accountEnv, killTree } from '../dist/tools.js';
 import { usageFromClaudeEvent, usageFromCodex } from '../dist/usage.js';
 import { until } from './helpers.js';
 
@@ -200,4 +201,17 @@ test('an answer survives a failed write, and a lost one is not reported as done'
 	};
 	assert.deepEqual(await run(2), { log: ['user', 'text', 'done'], end: 'done' });
 	assert.equal((await run(100)).end, 'error');
+});
+
+test('a command that ignores the stop ends too, also after its CLI has ended', { skip: process.platform === 'win32' }, async () => {
+	const stubborn = "process.on('SIGINT', () => {}); console.log(process.pid); setInterval(() => {}, 1000)";
+	const cli = spawn(process.execPath, ['-e', `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(stubborn)}], { stdio: 'inherit' })`], {
+		detached: true,
+		stdio: ['ignore', 'pipe', 'inherit'],
+	});
+	const pid = await new Promise((resolve) => cli.stdout.once('data', (data) => resolve(Number(data))));
+	const closed = new Promise((resolve) => cli.once('close', () => resolve('closed')));
+	killTree(cli);
+	// Its output closes only when the last process that holds it has ended.
+	assert.equal(await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 10_000, `process ${pid} still runs`))]), 'closed');
 });

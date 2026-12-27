@@ -45,6 +45,8 @@ export class ClaudeDriver implements AccountDriver {
 	private readonly threads: Threads<Thread>;
 	private readonly turns = new Set<ChildProcess>();
 	private readonly approvals = new ClaudeApprovals();
+	/** Counts the stops, so that a turn that was still being prepared then does not start after one. */
+	private stops = 0;
 
 	constructor(
 		private readonly folder: string,
@@ -112,6 +114,7 @@ export class ClaudeDriver implements AccountDriver {
 	}
 
 	async stop(): Promise<void> {
+		this.stops++;
 		await this.cancelLogin();
 		for (const child of this.turns) killTree(child);
 		await this.approvals.stop();
@@ -229,13 +232,16 @@ export class ClaudeDriver implements AccountDriver {
 		if (this.account.state !== 'ready') {
 			return { error: this.account.state === 'error' ? (this.account.error ?? 'Claude Code is not running.') : 'Sign in to this Claude account first.' };
 		}
+		const { stops } = this;
+		const over = () => turn.signal.aborted || stops !== this.stops;
 		const thread = (await this.threads.get(turn.sessionId)) ?? { id: randomUUID(), started: false };
 		await mkdir(turn.cwd, { recursive: true });
+		if (over()) return {};
 		const approvals = await this.approvals.open(async ({ tool, input, toolUseId }) => {
 			const { approved, reason } = await turn.ask(question(tool, input, toolUseId || randomUUID()));
-			return approved ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: `The person refused this${reason ? `: ${reason}` : ''}.` };
+			return approved && !over() ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: `The person refused this${reason ? `: ${reason}` : ''}.` };
 		});
-		if (turn.signal.aborted) {
+		if (over()) {
 			// Stopped while it was being prepared: the prompt is not sent.
 			approvals.close();
 			return {};
