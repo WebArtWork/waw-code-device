@@ -14,7 +14,7 @@ import { Link } from './link.js';
 import { Models, type ModelState } from './models.js';
 import { RelayBridge } from './relay/bridge.js';
 import { firestoreRelayStore } from './relay/firestore.js';
-import { cleanName, type Decision, type PendingApproval } from './relay/model.js';
+import { cleanName, type Decision, type PendingApproval, MAX_PROMPT } from './relay/model.js';
 import { configFile, newToken, readJson, SERVICE_HOME, SERVICE_WORKSPACES, VERSION, writeJson, type AccountKind, type AccountRecord, type DeviceConfig } from './store.js';
 import { Tools } from './tools.js';
 import type { Usage } from './usage.js';
@@ -497,7 +497,7 @@ export class Device {
 				bridge: new RelayBridge({
 					store: firestoreRelayStore(this.link.firestore, user!.uid),
 					client: new AgentClient({ url: agent.url, token: agent.token }),
-					device: { id, name: this.config.name, platform: process.platform, agentName: agent.agentName, machineId: this.config.id },
+					device: { id, name: this.config.name, platform: process.platform, agentName: agent.agentName, machineId: this.config.id, maxPrompt: MAX_PROMPT },
 					allowRemoteApprovals: () => this.config.allowRemoteApprovals,
 					...(agent.usage ? { usage: agent.usage } : {}),
 					onRemoved: () => {
