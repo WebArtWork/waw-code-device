@@ -1,5 +1,11 @@
 # @wawjs/waw-code-device
 
+## 0.2.0
+
+### Minor Changes
+
+- [#4](https://github.com/WebArtWork/waw-code-device/pull/4) [`33af03d`](https://github.com/WebArtWork/waw-code-device/commit/33af03d7a98e29fa3d2f67e64e249eaee0518b26) Thanks [@CrackerakiUA](https://github.com/CrackerakiUA)! - Grok accounts: `waw-code-device add grok` adds a SuperGrok or X Premium+ subscription through the official Grok Build CLI, several accounts on one device.
+
 ## 0.1.0
 
 ### Minor Changes
