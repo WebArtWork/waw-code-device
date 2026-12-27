@@ -1,5 +1,11 @@
 # @wawjs/waw-code-device
 
+## 0.3.0
+
+### Minor Changes
+
+- [#6](https://github.com/WebArtWork/waw-code-device/pull/6) [`fffb353`](https://github.com/WebArtWork/waw-code-device/commit/fffb353796390269307cf134c67c192e824c7a4a) Thanks [@CrackerakiUA](https://github.com/CrackerakiUA)! - Code reviews from wawCode can run on a device: a prompt may be 70,000 characters, the device says so (`maxPrompt`), and another device of the account may refuse an approval also with remote approvals off.
+
 ## 0.2.0
 
 ### Minor Changes
