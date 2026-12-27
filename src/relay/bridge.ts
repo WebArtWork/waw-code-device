@@ -216,10 +216,17 @@ export class RelayBridge {
 			switch (command.type) {
 				case 'createSession': {
 					const session = await client.createSession(
-						command.text?.trim() ? { title: command.text.trim().slice(0, 80) } : {},
+						{
+							...(command.text?.trim() ? { title: command.text.trim().slice(0, 80) } : {}),
+							...(command.model ? { model: command.model } : {}),
+						},
 					);
 
-					await store.upsertSession(device.id, { id: session.id, ...(session.title ? { title: session.title } : {}) });
+					await store.upsertSession(device.id, {
+						id: session.id,
+						...(session.title ? { title: session.title } : {}),
+						...(command.uid ? { uid: command.uid } : {}),
+					});
 					await store.updateCommand(device.id, command.id, { status: 'done', resultSessionId: session.id });
 					return;
 				}
@@ -318,7 +325,11 @@ export class RelayBridge {
 		const first = !this._titled.has(sessionId);
 
 		this._titled.add(sessionId);
-		await store.upsertSession(device.id, { id: sessionId, ...(first ? { title: text.trim().slice(0, 60) } : {}) });
+		await store.upsertSession(device.id, {
+			id: sessionId,
+			...(first ? { title: text.trim().slice(0, 60) } : {}),
+			...(command.uid ? { uid: command.uid } : {}),
+		});
 		await write([{ n: this._next(), kind: 'user', text }]);
 
 		let ended = false;

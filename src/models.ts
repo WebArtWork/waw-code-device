@@ -78,14 +78,24 @@ export class Models {
 		private readonly url = ollamaUrl(process.env['OLLAMA_HOST']),
 	) {}
 
-	async state(): Promise<{ running: boolean; models: ModelState[] }> {
-		let names: Set<string> | undefined;
+	/** What Ollama has on this computer; undefined when it is not installed or does not run. */
+	private async names(): Promise<Set<string> | undefined> {
 		try {
 			const response = await this.request(`${this.url}/api/tags`, { signal: AbortSignal.timeout(2000) });
-			names = new Set(((await response.json()) as { models: Array<{ name: string }> }).models.map((model) => model.name));
+			return new Set(((await response.json()) as { models: Array<{ name: string }> }).models.map((model) => model.name));
 		} catch {
-			// Ollama is not installed or does not run.
+			return undefined;
 		}
+	}
+
+	/** The installed Web Art Work models, the only ones an organization may share. */
+	async installed(): Promise<string[]> {
+		const names = await this.names();
+		return LOCAL_MODELS.map((model) => model.name).filter((name) => names?.has(name));
+	}
+
+	async state(): Promise<{ running: boolean; models: ModelState[] }> {
+		const names = await this.names();
 		const disk = await statfs(process.env['OLLAMA_MODELS'] || homedir()).then(
 			(info) => info.bavail * info.bsize,
 			() => Number.MAX_SAFE_INTEGER,

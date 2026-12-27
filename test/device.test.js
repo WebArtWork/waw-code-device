@@ -92,3 +92,11 @@ test('the control API needs its token and refuses other sites', async (t) => {
 	assert.equal((await call('DELETE', '/accounts/nothing')).status, 404);
 	assert.equal((await call('GET', '/nothing')).status, 404);
 });
+
+test('a device that is not linked cannot be shared', async (t) => {
+	const device = await open(await folder(t));
+	t.after(() => device.stop());
+	assert.deepEqual((await device.state()).organizations, []);
+	await assert.rejects(device.shareWith('Web Art Work'), /Link this device/);
+	await assert.rejects(device.unshareWith('Web Art Work'), /Link this device/);
+});

@@ -57,8 +57,8 @@ To sign in again, run `waw-code-device login Work`. The sessions stay.
 
 wawCode never switches to another account by itself when a limit is reached: you choose the account.
 
-> Claude subscriptions are for your own use. Anthropic does not let other products offer a Claude sign-in to their
-> users without approval; for other people use an API key with `waw-code-device add waw-code`.
+> Subscriptions are for your own use, so only you see and use these accounts, from any of your devices. What you can
+> share with other people are the local models (see "Share with an organization").
 
 ## In a session
 
@@ -90,6 +90,24 @@ waw-code-device env waw-code WAW_CODE_PROVIDER=ollama WAW_CODE_MODEL=waw-llm-phi
 ```
 
 They need 8 GB of memory and are slow without a graphics card. Use them for small jobs.
+
+## Share with an organization
+
+Members of your organization on [wawCode](https://code.webart.work/projects) can use this device's local models, for
+example to review a pull request:
+
+```shell
+waw-code-device organizations
+waw-code-device share "Web Art Work"
+waw-code-device unshare "Web Art Work"
+```
+
+- **They can:** chat with waw LLM Phi and Qwen when they are installed here.
+- **They cannot:** see or use your Codex, Claude and Grok accounts, read files, run commands or open your sessions. A
+  shared model has no tools.
+- One answer is written at a time, in the order the messages came. A message has at most 24,000 characters.
+- A member sees only their own conversations. They are processed and kept on this device for 7 days, so tell them
+  that you could read them.
 
 ## Where things are
 
