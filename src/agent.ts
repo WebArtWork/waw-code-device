@@ -212,8 +212,10 @@ export class AccountAgent extends Agent {
 				const request = { sessionId: id, callId, tool, input, access, summary };
 				push({ type: 'approval_request', callId, tool, input, access, summary });
 				const decision = await options.approve(request).catch(() => ({ approved: false, reason: 'the approval failed', remember: false }));
-				if (decision.approved && decision.remember) allowed.add(tool);
-				return { approved: decision.approved && !signal.aborted, ...(decision.reason ? { reason: decision.reason } : {}) };
+				// An answer that comes after the turn was stopped allows nothing, now or later.
+				const approved = decision.approved && !signal.aborted;
+				if (approved && decision.remember) allowed.add(tool);
+				return { approved, ...(decision.reason ? { reason: decision.reason } : {}) };
 			},
 		};
 

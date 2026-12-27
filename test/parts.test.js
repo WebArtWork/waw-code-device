@@ -139,3 +139,26 @@ test('a command that waits while the device is unlinked starts nothing', async (
 	await until(() => updates.includes('error'));
 	assert.equal(sent, 0);
 });
+
+test('sharing starts by itself once the connection is back', async () => {
+	let tries = 0;
+	const states = [];
+	const bridge = new RelayBridge({
+		store: {
+			announce: async () => {
+				if (++tries === 1) throw new Error('offline');
+			},
+			watchCommands: async () => () => {},
+			removeDevice: async () => {},
+		},
+		client: {},
+		device: { id: 'd1', name: 'PC', platform: 'Test', agentName: 'Codex' },
+		allowRemoteApprovals: () => false,
+		onState: (state) => states.push(state),
+		heartbeatMs: 20,
+	});
+	await bridge.start();
+	await until(() => states.includes('on'));
+	await bridge.stop();
+	assert.deepEqual(states, ['starting', 'error', 'on']);
+});

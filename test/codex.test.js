@@ -119,3 +119,17 @@ test('/review runs Codex code review', async (t) => {
 	assert.deepEqual(reviewTarget('/review'), { type: 'uncommittedChanges' });
 	assert.equal(reviewTarget('/review everything please'), undefined);
 });
+
+test('an answer after the turn was stopped is not remembered', async (t) => {
+	const { agent } = await signedIn(t);
+	const session = await agent.createSession();
+	const stop = new AbortController();
+	const late = async () => {
+		stop.abort();
+		return { approved: true, remember: true };
+	};
+	await collect(agent.send(session, 'one', { approve: late, signal: stop.signal }));
+	const again = await collect(agent.send(session, 'two', { approve: no }));
+	assert.ok(find(again, 'approval_request'));
+	assert.equal(find(again, 'tool_result').isError, true);
+});
