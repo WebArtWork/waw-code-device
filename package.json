@@ -1,6 +1,6 @@
 {
   "name": "@wawjs/waw-code-device",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "wawCode device: turns a computer or a server into a device for wawCode, with Codex, Claude, Grok and local models.",
   "license": "MIT",
   "type": "module",
