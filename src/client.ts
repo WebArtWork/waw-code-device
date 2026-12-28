@@ -30,6 +30,11 @@ export class DeviceClient {
 		return (await this.control())?.pid;
 	}
 
+	/** The version of the device that runs, which may be older than this command. */
+	async version(): Promise<string | undefined> {
+		return (await this.control())?.version;
+	}
+
 	async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
 		const control = await this.control();
 		const stopped = 'The device does not run. Start it with: waw-code-device start';

@@ -259,7 +259,13 @@ const describe = ({ memoryGb, cores, card }: DeviceState['models']['computer']) 
 	`${memoryGb} GB of memory, ${cores} processor cores, ${card ? `${card.name} with ${card.memoryGb} GB` : 'no graphics card found'}`;
 
 async function model(name: string | undefined): Promise<void> {
-	const list = async () => (await client.call<DeviceState>('GET', '/state')).models;
+	const list = async () => {
+		for (;;) {
+			const { models } = await client.call<DeviceState>('GET', '/state');
+			if (!models.computer.checking) return models;
+			await wait(500);
+		}
+	};
 	if (!name) {
 		const { running, models, suggested, computer } = await list();
 		if (!running) console.log('Ollama does not run here. Install it with: waw-code-device ollama');
@@ -312,7 +318,11 @@ async function main(argv: string[]): Promise<void> {
 			}
 			console.log(setup(process.execPath, cli));
 			// systemd started it; elsewhere the entry works from the next sign-in.
-			if (process.platform !== 'linux') await start();
+			if (process.platform !== 'linux') {
+				// After an update the older one still runs.
+				if ((await client.running()) && (await client.version()) !== VERSION) await stop();
+				await start();
+			}
 			else console.log(`Next: ${process.getuid?.() === 0 ? 'sudo ' : ''}waw-code-device link`);
 			return;
 		case 'start':

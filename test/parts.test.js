@@ -61,6 +61,19 @@ test('suggests the best Qwen that runs well on the computer', () => {
 	assert.deepEqual([8, 16, 48, 64].map((memory) => best(mac(memory))), ['3.5-2b', '3.5-9b', '3.5-9b', '4-35b']);
 });
 
+test('a slow look at the hardware does not hold up the state', async () => {
+	let found;
+	const models = new Models(() => undefined, ollama('x').request, 'http://o', () => new Promise((done) => (found = done)), 20);
+	const early = await models.state();
+	assert.equal(early.computer.checking, true);
+	found(pc(64, 16, 48));
+	await new Promise((done) => setTimeout(done, 5));
+	const { computer } = await models.state();
+	assert.deepEqual(computer, { memoryGb: 64, cores: 16, card: { name: 'Card', memoryGb: 48 } });
+	const broken = new Models(() => undefined, ollama('x').request, 'http://o', async () => { throw new Error('no'); });
+	assert.equal((await broken.state()).computer.checking, undefined);
+});
+
 test('finds the graphics card with the most memory', () => {
 	const system = { memory: { totalBytes: 32 * GB }, cpu: { model: 'x', cores: 16 }, gpus: [{ name: 'Intel UHD', vendor: 'intel', vramBytes: GB }, { name: 'Radeon', vendor: 'amd' }], unifiedMemory: false };
 	assert.deepEqual(readWindowsCards('17163091968|AMD Radeon RX 7800 XT\r\n\r\nbad\r\n'), [{ name: 'AMD Radeon RX 7800 XT', memory: 17163091968 }]);
