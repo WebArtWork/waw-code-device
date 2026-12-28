@@ -29,7 +29,7 @@ export const ACCOUNT_KINDS = Object.keys(KIND_TITLES) as AccountKind[];
 
 export class DeviceError extends Error {
 	constructor(
-		readonly status: 400 | 404 | 409,
+		readonly status: 400 | 404 | 409 | 504,
 		message: string,
 	) {
 		super(message);
@@ -85,6 +85,18 @@ interface Account {
 	previousEmail?: string;
 }
 
+const LEAVE_MS = 3_000;
+const SAVE_MS = 15_000;
+
+/** Firestore answers a write only when it is stored, so without a connection it says nothing at all. */
+async function saved(write: Promise<void>): Promise<void> {
+	let timer: NodeJS.Timeout | undefined;
+	const late = new Promise<never>((_, refuse) => {
+		timer = setTimeout(() => refuse(new DeviceError(504, 'There is no connection to your account now. The change is made when it is back, if the device keeps running.')), SAVE_MS);
+	});
+	await Promise.race([write, late]).finally(() => clearTimeout(timer));
+}
+
 interface Shared {
 	bridge: RelayBridge;
 	/** What it was started with; another value needs a new bridge. */
@@ -115,6 +127,8 @@ export class Device {
 	private readonly members: MemberChat;
 	private organizations?: Organizations;
 	private syncing: Promise<void> = Promise.resolve();
+	/** Bridges that are taking themselves off the lists. */
+	private readonly leaving = new Set<Promise<void>>();
 	private syncQueued = false;
 	private saving: Promise<void> = Promise.resolve();
 	private stopped = false;
@@ -159,8 +173,8 @@ export class Device {
 		this.stopped = true;
 		await this.syncing;
 		this.organizations?.stop();
-		await Promise.all([...this.shared.values()].map(({ bridge }) => bridge.stop()));
-		this.shared.clear();
+		// Its turns end at once; taking it off the lists needs the connection, which may be down.
+		await Promise.race([this.leaveAll(), new Promise((done) => setTimeout(done, LEAVE_MS).unref())]);
 		await Promise.all([...this.accounts.values()].map((account) => this.close(account)));
 		this.host.stopAll();
 		await this.link.stop();
@@ -449,7 +463,9 @@ export class Device {
 		if (!this.organizations) throw new DeviceError(409, 'Link this device to your account first.');
 		const lower = name.trim().toLowerCase();
 		const all = this.organizations.list();
-		const found = all.filter((one) => one.id === name || one.name.toLowerCase() === lower);
+		const exact = all.find((one) => one.id === name.trim());
+		if (exact) return exact;
+		const found = all.filter((one) => one.name.toLowerCase() === lower);
 		if (found.length === 1) return found[0]!;
 		throw new DeviceError(404, `${found.length ? 'Several organizations have this name; use the id' : `You are in no organization named ${name}`}. Yours: ${all.map((one) => `${one.name} (${one.id})`).join(', ') || 'none'}.`);
 	}
@@ -457,13 +473,13 @@ export class Device {
 	/** Lets the members of an organization use this device's local models. Accounts, files and sessions stay private. */
 	async shareWith(name: string): Promise<OrganizationView> {
 		const found = this.organization(name);
-		if (!found.shared) await this.organizations!.share(found.id, this.config.name);
+		await saved(this.organizations!.share(found.id, this.config.name, found.shared));
 		return { ...found, shared: true };
 	}
 
 	async unshareWith(name: string): Promise<OrganizationView> {
 		const found = this.organization(name);
-		await this.organizations!.unshare(found.id);
+		await saved(this.organizations!.unshare(found.id));
 		return { ...found, shared: false };
 	}
 
@@ -477,8 +493,7 @@ export class Device {
 	async unlink(): Promise<void> {
 		// The device leaves the list while it may still write there.
 		await this.syncing;
-		await Promise.all([...this.shared.values()].map(({ bridge }) => bridge.stop()));
-		this.shared.clear();
+		await this.leaveAll();
 		this.followOrganizations(undefined);
 		await this.link.signOut();
 	}
@@ -487,6 +502,18 @@ export class Device {
 		const shared = [...this.shared.values()].find(({ pending }) => pending.some((one) => one.callId === callId));
 		if (!shared) throw new DeviceError(404, 'This approval is not waiting any more.');
 		await shared.bridge.resolve(callId, decision);
+	}
+
+	/** Stops a bridge. Nothing waits for it here: its last write may need a connection that is down. */
+	private leave(bridge: RelayBridge): void {
+		const left: Promise<void> = bridge.stop().finally(() => this.leaving.delete(left));
+		this.leaving.add(left);
+	}
+
+	private async leaveAll(): Promise<void> {
+		for (const { bridge } of this.shared.values()) this.leave(bridge);
+		this.shared.clear();
+		await Promise.all(this.leaving);
 	}
 
 	/** Lists every working agent of this device for the account's other devices, and takes the rest off. */
@@ -532,7 +559,7 @@ export class Device {
 		for (const [id, shared] of [...this.shared]) {
 			if (shared.key === keyOf(id)) continue;
 			this.shared.delete(id);
-			await shared.bridge.stop();
+			this.leave(shared.bridge);
 		}
 		for (const [id, agent] of wanted) {
 			if (this.shared.has(id)) continue;
@@ -554,7 +581,8 @@ export class Device {
 				}),
 			};
 			this.shared.set(id, shared);
-			await shared.bridge.start();
+			// Not awaited: without a connection it goes on trying, and a later change must not wait for that.
+			void shared.bridge.start();
 		}
 		for (const [id, orgId] of orgs) {
 			if (this.shared.has(id)) continue;
@@ -580,7 +608,8 @@ export class Device {
 				}),
 			};
 			this.shared.set(id, shared);
-			await shared.bridge.start();
+			// Not awaited: without a connection it goes on trying, and a later change must not wait for that.
+			void shared.bridge.start();
 		}
 	}
 }

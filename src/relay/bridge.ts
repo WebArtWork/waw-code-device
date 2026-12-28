@@ -83,7 +83,12 @@ export class RelayBridge {
 			const stopWatching = await this._opts.store.watchCommands(
 				this._opts.device.id,
 				(commands, invalid) => this._onCommands(commands, invalid),
-				(error) => this._fail(error),
+				(error) => {
+					// A refused listener ends for good. Without it the device would look online and take no commands.
+					this._fail(error);
+					clearInterval(this._heartbeat);
+					this._again();
+				},
 			);
 
 			if (this._stopped) {
@@ -97,9 +102,17 @@ export class RelayBridge {
 			clearInterval(this._heartbeat);
 			this._fail(error);
 
-			if (!this._stopped && !(error instanceof DeviceRemoved)) {
-				this._retry = setTimeout(() => void this._open(), this._opts.heartbeatMs ?? HEARTBEAT_MS);
+			if (!(error instanceof DeviceRemoved)) {
+				this._again();
 			}
+		}
+	}
+
+	private _again(): void {
+		clearTimeout(this._retry);
+
+		if (!this._stopped) {
+			this._retry = setTimeout(() => void this._open(), this._opts.heartbeatMs ?? HEARTBEAT_MS);
 		}
 	}
 

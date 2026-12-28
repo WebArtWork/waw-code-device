@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where, type Firestore } from '@firebase/firestore';
+import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, type Firestore } from '@firebase/firestore';
 import { cleanName, MAX_MEMBER_PROMPT } from './relay/model.js';
 
 const APP_ID = 'waw-code';
@@ -45,9 +45,20 @@ export class Organizations {
 		for (const id of [...this.stops.keys()]) this.leave(id);
 	}
 
-	async share(id: string, name: string): Promise<void> {
+	/** `sharedAt` ties the consent to this organization. One that is shared already keeps its list of models. */
+	async share(id: string, name: string, already = false): Promise<void> {
 		const { uid, email } = this.options.user;
-		await setDoc(this.device(id), { name: cleanName(name), agents: [], ownerUid: uid, ownerEmail: email, shareModels: true, maxPrompt: MAX_MEMBER_PROMPT, updatedAt: serverTimestamp() });
+		if (already) {
+			const kept = await updateDoc(this.device(id), { name: cleanName(name), shareModels: true, sharedAt: serverTimestamp(), updatedAt: serverTimestamp() }).then(
+				() => true,
+				(error: { code?: string }) => {
+					if (error.code?.endsWith('not-found')) return false;
+					throw error;
+				},
+			);
+			if (kept) return;
+		}
+		await setDoc(this.device(id), { name: cleanName(name), agents: [], ownerUid: uid, ownerEmail: email, shareModels: true, sharedAt: serverTimestamp(), maxPrompt: MAX_MEMBER_PROMPT, updatedAt: serverTimestamp() });
 	}
 
 	async unshare(id: string): Promise<void> {

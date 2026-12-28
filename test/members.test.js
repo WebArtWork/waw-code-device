@@ -65,6 +65,33 @@ test('one turn at a time, in order; a stopped one does not let the others pass',
 	assert.equal(asked[1].request.messages.at(-1).content[0].text, 'third');
 	asked[1].finish();
 	assert.equal(find(await third, 'done').stopReason, 'end');
+	// The stopped message did not stay in the conversation.
+	const next = collect(members.sendMessage(b.id, 'next'));
+	await until(() => asked.length === 3);
+	assert.deepEqual(asked[2].request.messages.map((one) => one.content[0].text), ['next']);
+	asked[2].finish();
+	await next;
+});
+
+test('a session whose model was removed says so', async (t) => {
+	const { asked, provider } = slowModel();
+	let installed = [PHI];
+	const members = new MemberChat({ folder: await folder(t), models: async () => installed, provider });
+	const session = await members.createSession({ model: PHI });
+	installed = [];
+	await assert.rejects(collect(members.sendMessage(session.id, 'Hi')), /not on the computer/);
+	assert.equal(asked.length, 0);
+});
+
+test('a conversation used while the old ones are looked for is kept', async (t) => {
+	const { provider } = slowModel();
+	const members = await chat(t, provider);
+	const session = await members.createSession({ model: PHI });
+	const list = members.sessions.list.bind(members.sessions);
+	// The list was read before the last turn ended.
+	members.sessions.list = async () => (await list()).map((one) => ({ ...one, updatedAt: new Date(0).toISOString() }));
+	await members.clean();
+	assert.equal((await members.sessions.get(session.id)).id, session.id);
 });
 
 test('conversations are deleted after a week while the device keeps running, except one that is answering', async (t) => {

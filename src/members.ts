@@ -14,6 +14,7 @@ const RESERVED = 2_000;
 const TURN_MS = 25 * 60_000;
 const MAX_WAITING = 20;
 const CLEAN_MS = 6 * 60 * 60_000;
+const MODEL_GONE = 'This model is not on the computer any more.';
 
 const SYSTEM =
 	'You are waw LLM, a coding assistant by Web Art Work. You only have this conversation: no files, no commands, no internet. Work with what the message contains and ask for what is missing. Give correct, short, practical answers. If you are not sure, say so instead of guessing. Do not invent functions, files or APIs.';
@@ -74,7 +75,16 @@ export class MemberChat implements BridgeClient {
 	/** Deletes the conversations nobody used for a week, whether or not anybody writes now. */
 	async clean(now = Date.now()): Promise<void> {
 		for (const session of await this.sessions.list()) {
-			if (Date.parse(session.updatedAt) < now - KEEP_DAYS * 86_400_000 && !this.turns.has(session.id)) await this.sessions.delete(session.id);
+			const old = (at: string) => Date.parse(at) < now - KEEP_DAYS * 86_400_000;
+			if (!old(session.updatedAt) || this.turns.has(session.id)) continue;
+			// The list may be older than a turn that has just ended, so it is read again while no turn can start.
+			this.turns.set(session.id, new AbortController());
+			try {
+				const current = await this.sessions.get(session.id);
+				if (current && old(current.updatedAt)) await this.sessions.delete(session.id);
+			} finally {
+				this.turns.delete(session.id);
+			}
 		}
 	}
 
@@ -94,7 +104,7 @@ export class MemberChat implements BridgeClient {
 	}
 
 	async createSession(body: { title?: string; model?: string } = {}) {
-		if (!body.model || !(await this.options.models()).includes(body.model)) throw new Error('This model is not on the computer any more.');
+		if (!body.model || !(await this.options.models()).includes(body.model)) throw new Error(MODEL_GONE);
 		return (await this.ready()).createSession({ model: body.model, ...(body.title ? { title: body.title } : {}) });
 	}
 
@@ -113,7 +123,14 @@ export class MemberChat implements BridgeClient {
 		this.last = before.then(() => mine);
 		try {
 			const agent = await this.ready();
+			const model = (await this.sessions.get(id))?.model;
+			if (model && !(await this.options.models()).includes(model)) throw new Error(MODEL_GONE);
 			await Promise.race([before, new Promise<void>((done) => (stopped.aborted ? done() : stopped.addEventListener('abort', () => done(), { once: true })))]);
+			if (stopped.aborted) {
+				// Stopped while it waited: the message never enters the conversation.
+				yield { schemaVersion: '0.2', sessionId: id, seq: 0, type: 'done', stopReason: 'cancelled' } as Event;
+				return;
+			}
 			yield* agent.send(id, text, { signal: AbortSignal.any([stopped, AbortSignal.timeout(TURN_MS)]) });
 		} finally {
 			this.turns.delete(id);

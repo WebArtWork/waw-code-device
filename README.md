@@ -106,8 +106,9 @@ waw-code-device unshare "Web Art Work"
 - **They cannot:** see or use your Codex, Claude and Grok accounts, read files, run commands or open your sessions. A
   shared model has no tools.
 - One answer is written at a time, in the order the messages came. A message has at most 24,000 characters.
-- A member sees only their own conversations. They are processed and kept on this device for 7 days, so tell them
-  that you could read them.
+- A member sees only their own conversations. This device keeps them for 7 days. A copy goes through the organization's
+  part of the wawCode database, marked to be deleted after 7 days. Tell your members that you could read them.
+- The models run in the Ollama of this device. If you set `OLLAMA_HOST` to another computer, the messages go there.
 
 ## Where things are
 

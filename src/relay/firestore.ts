@@ -56,6 +56,8 @@ export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
 	const listed = new Set<string>();
 	/** The rules in production may not know the newer fields yet: then only the first ones are sent. */
 	let extras = true;
+	/** Taken off the list: an announcement that was on its way must not bring it back. */
+	let removed = false;
 
 	return {
 		...traffic(db, ['users', uid]),
@@ -79,6 +81,7 @@ export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
 				await send(extras);
 			} catch (error) {
 				if (codeOf(error).endsWith('not-found') && listed.has(device.id)) throw new DeviceRemoved();
+				if (removed) return;
 				if (!extras || !codeOf(error).endsWith('permission-denied')) throw error;
 				await send(false);
 				extras = false;
@@ -87,6 +90,7 @@ export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
 		},
 
 		async removeDevice(deviceId) {
+			removed = true;
 			listed.delete(deviceId);
 			await deleteDoc(doc(devices, deviceId));
 		},
@@ -99,6 +103,7 @@ export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
  */
 export function organizationRelayStore(db: Firestore, orgId: string, models: () => Promise<string[]>): RelayStore {
 	const target = (deviceId: string) => doc(db, 'agentApps', APP_ID, 'orgs', orgId, 'devices', deviceId);
+	let removed = false;
 	const update = async (deviceId: string, data: Record<string, unknown>) => {
 		try {
 			await updateDoc(target(deviceId), { ...data, updatedAt: serverTimestamp() });
@@ -111,11 +116,14 @@ export function organizationRelayStore(db: Firestore, orgId: string, models: () 
 		...traffic(db, ['orgs', orgId]),
 
 		async announce(device) {
-			await update(device.id, { name: cleanName(device.name), agents: await models(), maxPrompt: device.maxPrompt });
+			const agents = await models();
+			// Stopped in the meantime: the models must not be listed again.
+			if (!removed) await update(device.id, { name: cleanName(device.name), agents, maxPrompt: device.maxPrompt });
 		},
 
 		// It stays shared while the computer is off; it only has no models then.
 		async removeDevice(deviceId) {
+			removed = true;
 			await update(deviceId, { agents: [] }).catch((error: unknown) => {
 				if (!(error instanceof DeviceRemoved)) throw error;
 			});
