@@ -85,14 +85,27 @@ async function start(): Promise<void> {
 	throw new Error(`The device did not start. See ${home}/device.log`);
 }
 
-async function stop(): Promise<void> {
-	const pid = await client.pid();
+/** Whether a process is still there; one of another user is too. */
+const alive = (pid: number) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as { code?: string }).code === 'EPERM';
+	}
+};
+
+/** Stops the device, or only the given process when another one has not taken its place. */
+async function stop(only?: number): Promise<void> {
+	const pid = (await client.process())?.pid;
 	if (!pid || !(await client.running())) return console.log('The device does not run.');
+	if (only && only !== pid) return;
 	process.kill(pid, 'SIGTERM');
-	for (let tries = 0; tries < 40; tries++) {
+	// It closes its API first and then leaves the list of devices: a new one must not start before that.
+	for (let tries = 0; tries < 60; tries++) {
 		await wait(250);
-		if (!(await client.running())) {
-			await rm(controlFile(home), { force: true });
+		if (!alive(pid)) {
+			if ((await client.process())?.pid === pid) await rm(controlFile(home), { force: true });
 			return console.log('Stopped.');
 		}
 	}
@@ -320,7 +333,8 @@ async function main(argv: string[]): Promise<void> {
 			// systemd started it; elsewhere the entry works from the next sign-in.
 			if (process.platform !== 'linux') {
 				// After an update the older one still runs.
-				if ((await client.running()) && (await client.version()) !== VERSION) await stop();
+				const old = await client.process();
+				if (old && old.version !== VERSION && (await client.running())) await stop(old.pid);
 				await start();
 			}
 			else console.log(`Next: ${process.getuid?.() === 0 ? 'sudo ' : ''}waw-code-device link`);

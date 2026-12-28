@@ -70,6 +70,12 @@ test('a slow look at the hardware does not hold up the state', async () => {
 	await new Promise((done) => setTimeout(done, 5));
 	const { computer } = await models.state();
 	assert.deepEqual(computer, { memoryGb: 64, cores: 16, card: { name: 'Card', memoryGb: 48 } });
+	// The flag belongs to the hardware in the same answer, also when the look ends a moment later.
+	const soon = new Models(() => undefined, async () => { await new Promise((done) => setTimeout(done, 40)); return Response.json({ models: [] }); }, 'http://o', () => new Promise((done) => setTimeout(() => done(pc(64, 16, 48)), 20)), 5);
+	const first = await soon.state();
+	assert.deepEqual([first.computer.checking, first.computer.card], [true, undefined]);
+	const weak = new Models(() => undefined, ollama('x').request, 'http://o', () => new Promise((done) => setTimeout(() => done(pc(4, 4)), 20)), 5);
+	await assert.rejects(weak.check('waw-llm-qwen:3.5-4b'), /Needs 8 GB/);
 	const broken = new Models(() => undefined, ollama('x').request, 'http://o', async () => { throw new Error('no'); });
 	assert.equal((await broken.state()).computer.checking, undefined);
 });

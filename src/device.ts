@@ -436,7 +436,8 @@ export class Device {
 
 	/** Starts the install; its progress is in the state. */
 	async installModel(name: string): Promise<void> {
-		const job = this.models.install(name);
+		// A refusal is always the answer to this call: nothing in the state would tell it.
+		const job = this.models.download(await this.models.check(name));
 		// Only an immediate refusal is an answer to this call; a later failure is shown with the model.
 		await Promise.race([job, new Promise((done) => setTimeout(done, 1500))]);
 		job.catch(() => undefined);

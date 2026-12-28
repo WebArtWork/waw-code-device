@@ -88,7 +88,8 @@ waw-code-device model qwen
 waw-code-device add waw-code
 ```
 
-`model` lists all of them with the suggested one marked, and `model qwen` installs the suggested one. For another one,
+`model` lists all of them with the suggested one marked, and `model qwen` installs the suggested one, after
+a question when a person is at the terminal. For another one,
 give its name: `waw-code-device model waw-llm-qwen:3.5-9b`. wawCode uses the best installed one by itself.
 
 | Model | Download | Needs at least | Suggested with a graphics card of | Suggested without one, with |

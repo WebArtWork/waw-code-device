@@ -106,7 +106,6 @@ export interface ModelsState {
 
 export class Models {
 	private detected?: Promise<Computer>;
-	private looked = false;
 	private readonly progress = new Map<string, { status: string; percent: number }>();
 	private readonly errors = new Map<string, string>();
 
@@ -123,16 +122,14 @@ export class Models {
 
 	/** Looks once, because it takes a second or more and the hardware does not change while the device runs. */
 	private computer(): Promise<Computer> {
-		return (this.detected ??= this.detect()
-			.catch(() => this.basic)
-			.finally(() => (this.looked = true)));
+		return (this.detected ??= this.detect().catch(() => this.basic));
 	}
 
 	/** Whoever asks for the state gives up after a few seconds, so a slow look at the hardware does not hold it up. */
-	private async computerNow(): Promise<Computer> {
+	private async computerNow(): Promise<{ computer: Computer; checking: boolean }> {
 		let timer: NodeJS.Timeout | undefined;
-		const late = new Promise<Computer>((done) => (timer = setTimeout(() => done(this.basic), this.patience)));
-		return Promise.race([this.computer(), late]).finally(() => clearTimeout(timer));
+		const late = new Promise<{ computer: Computer; checking: boolean }>((done) => (timer = setTimeout(() => done({ computer: this.basic, checking: true }), this.patience)));
+		return Promise.race([this.computer().then((computer) => ({ computer, checking: false })), late]).finally(() => clearTimeout(timer));
 	}
 
 	/** What Ollama has on this computer; undefined when it is not installed or does not run. */
@@ -152,7 +149,7 @@ export class Models {
 	}
 
 	async state(): Promise<ModelsState> {
-		const [names, computer] = await Promise.all([this.names(), this.computerNow()]);
+		const [names, { computer, checking }] = await Promise.all([this.names(), this.computerNow()]);
 		const disk = await statfs(process.env['OLLAMA_MODELS'] || homedir()).then(
 			(info) => info.bavail * info.bsize,
 			() => Number.MAX_SAFE_INTEGER,
@@ -164,7 +161,7 @@ export class Models {
 		return {
 			running: !!names,
 			...(suggested ? { suggested } : {}),
-			computer: { memoryGb: gb(computer.memory), cores: computer.cores, ...(card ? { card: { name: card.name, memoryGb: gb(card.memory) } } : {}), ...(computer === this.basic && !this.looked ? { checking: true as const } : {}) },
+			computer: { memoryGb: gb(computer.memory), cores: computer.cores, ...(card ? { card: { name: card.name, memoryGb: gb(card.memory) } } : {}), ...(checking ? { checking: true as const } : {}) },
 			models: LOCAL_MODELS.map((model) => {
 				const { installed } = space(model);
 				const where = runsOn(model, computer);
@@ -185,8 +182,8 @@ export class Models {
 		};
 	}
 
-	/** Downloads the base model, checks its weights and adds our settings: what setup.ps1 and setup.sh do. */
-	async install(name: string): Promise<void> {
+	/** Refuses a model that cannot be installed here. It may wait for the look at the hardware. */
+	async check(name: string): Promise<LocalModel> {
 		const model = LOCAL_MODELS.find((one) => one.name === name);
 		if (!model) throw new Error(`There is no model ${name}. Models: ${LOCAL_MODELS.map((one) => one.name).join(', ')}.`);
 		if (this.progress.has(name)) throw new Error(`${name} is being installed already.`);
@@ -195,6 +192,17 @@ export class Models {
 		if (!state.running) throw new Error('Ollama does not run on this device. Install or start it first.');
 		const { fits, note } = state.models.find((one) => one.name === name)!;
 		if (!fits) throw new Error(note);
+		return model;
+	}
+
+	async install(name: string): Promise<void> {
+		await this.download(await this.check(name));
+	}
+
+	/** Downloads the base model, checks its weights and adds our settings: what setup.ps1 and setup.sh do. */
+	async download(model: LocalModel): Promise<void> {
+		const { name } = model;
+		if (this.progress.has(name)) throw new Error(`${name} is being installed already.`);
 		this.errors.delete(name);
 		this.report(name, 'Downloading', 0);
 		try {
