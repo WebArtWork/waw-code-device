@@ -473,7 +473,7 @@ export class Device {
 	/** Lets the members of an organization use this device's local models. Accounts, files and sessions stay private. */
 	async shareWith(name: string): Promise<OrganizationView> {
 		const found = this.organization(name);
-		await saved(this.organizations!.share(found.id, this.config.name, found.shared));
+		await saved(this.organizations!.share(found.id, this.config.name));
 		return { ...found, shared: true };
 	}
 
