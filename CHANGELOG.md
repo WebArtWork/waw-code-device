@@ -1,5 +1,11 @@
 # @wawjs/waw-code-device
 
+## 0.5.1
+
+### Patch Changes
+
+- [#14](https://github.com/WebArtWork/waw-code-device/pull/14) [`9ea7ad4`](https://github.com/WebArtWork/waw-code-device/commit/9ea7ad4bca8b3a5f804d2dcf18123805414422f9) Thanks [@CrackerakiUA](https://github.com/CrackerakiUA)! - Commands wait as long as an install needs: `waw-code-device ollama` said "The device does not run" after 5 minutes on a slow connection, while the download went on.
+
 ## 0.5.0
 
 ### Minor Changes
