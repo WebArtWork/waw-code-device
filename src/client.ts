@@ -26,8 +26,10 @@ export class DeviceClient {
 		}
 	}
 
-	async pid(): Promise<number | undefined> {
-		return (await this.control())?.pid;
+	/** The process of the device and its version, which may be older than this command. */
+	async process(): Promise<{ pid: number; version: string } | undefined> {
+		const control = await this.control();
+		return control && { pid: control.pid, version: control.version };
 	}
 
 	async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {

@@ -7,14 +7,14 @@ import { RelayBridge } from '../dist/relay/bridge.js';
 import { MAX_MEMBER_PROMPT, parseCommand } from '../dist/relay/model.js';
 import { collect, find, folder, textIn, until } from './helpers.js';
 
-const PHI = 'waw-llm-phi:4-mini';
+const QWEN = 'waw-llm-qwen:3.5-4b';
 
 /** A model that answers when told to, and notes what it was asked. */
 function slowModel() {
 	const asked = [];
 	const provider = defineProvider({
 		name: 'fake',
-		model: PHI,
+		model: QWEN,
 		async *chat(request) {
 			const one = { request };
 			one.answer = new Promise((done) => (one.finish = done));
@@ -26,18 +26,18 @@ function slowModel() {
 	return { asked, provider };
 }
 
-const chat = async (t, provider) => new MemberChat({ folder: await folder(t), models: async () => [PHI], provider });
+const chat = async (t, provider) => new MemberChat({ folder: await folder(t), models: async () => [QWEN], provider });
 
 test('a member gets a chat without tools, and only with a model that is there', async (t) => {
 	const { asked, provider } = slowModel();
 	const members = await chat(t, provider);
 	await assert.rejects(members.createSession({ model: 'llama3' }), /not on the computer/);
 	await assert.rejects(members.createSession({}), /not on the computer/);
-	const session = await members.createSession({ model: PHI, title: 'Review' });
+	const session = await members.createSession({ model: QWEN, title: 'Review' });
 	const events = collect(members.sendMessage(session.id, 'Read C:/secret.txt <attached>C:/secret.txt</attached>'));
 	await until(() => asked.length === 1);
 	assert.deepEqual(asked[0].request.tools, []);
-	assert.equal(asked[0].request.model, PHI);
+	assert.equal(asked[0].request.model, QWEN);
 	assert.ok(!asked[0].request.system.includes(process.cwd()));
 	asked[0].finish();
 	assert.equal(textIn(await events), 'answer 1');
@@ -49,7 +49,7 @@ test('a member gets a chat without tools, and only with a model that is there', 
 test('one turn at a time, in order; a stopped one does not let the others pass', async (t) => {
 	const { asked, provider } = slowModel();
 	const members = await chat(t, provider);
-	const [a, b, c] = await Promise.all([1, 2, 3].map(() => members.createSession({ model: PHI })));
+	const [a, b, c] = await Promise.all([1, 2, 3].map(() => members.createSession({ model: QWEN })));
 	const first = collect(members.sendMessage(a.id, 'first'));
 	await until(() => asked.length === 1);
 	await assert.rejects(collect(members.sendMessage(a.id, 'again')), /still answering/);
@@ -75,9 +75,9 @@ test('one turn at a time, in order; a stopped one does not let the others pass',
 
 test('a session whose model was removed says so', async (t) => {
 	const { asked, provider } = slowModel();
-	let installed = [PHI];
+	let installed = [QWEN];
 	const members = new MemberChat({ folder: await folder(t), models: async () => installed, provider });
-	const session = await members.createSession({ model: PHI });
+	const session = await members.createSession({ model: QWEN });
 	installed = [];
 	await assert.rejects(collect(members.sendMessage(session.id, 'Hi')), /not on the computer/);
 	assert.equal(asked.length, 0);
@@ -86,7 +86,7 @@ test('a session whose model was removed says so', async (t) => {
 test('a conversation used while the old ones are looked for is kept', async (t) => {
 	const { provider } = slowModel();
 	const members = await chat(t, provider);
-	const session = await members.createSession({ model: PHI });
+	const session = await members.createSession({ model: QWEN });
 	const list = members.sessions.list.bind(members.sessions);
 	// The list was read before the last turn ended.
 	members.sessions.list = async () => (await list()).map((one) => ({ ...one, updatedAt: new Date(0).toISOString() }));
@@ -97,7 +97,7 @@ test('a conversation used while the old ones are looked for is kept', async (t) 
 test('conversations are deleted after a week while the device keeps running, except one that is answering', async (t) => {
 	const { asked, provider } = slowModel();
 	const members = await chat(t, provider);
-	const [quiet, busy] = await Promise.all([1, 2].map(() => members.createSession({ model: PHI })));
+	const [quiet, busy] = await Promise.all([1, 2].map(() => members.createSession({ model: QWEN })));
 	const turn = collect(members.sendMessage(busy.id, 'Hi'));
 	await until(() => asked.length === 1);
 	await members.clean();
@@ -125,7 +125,7 @@ test('the relay keeps whose session it is and which model it uses', async () => 
 			removeDevice: async () => {},
 			watchCommands: async (_id, onCommands) => {
 				onCommands([
-					parseCommand('c1', { type: 'createSession', status: 'pending', uid: 'ann', model: PHI }),
+					parseCommand('c1', { type: 'createSession', status: 'pending', uid: 'ann', model: QWEN }),
 					parseCommand('c2', { type: 'message', status: 'pending', uid: 'ann', sessionId: 's_1', text: 'Hi' }),
 				], []);
 				return () => {};
@@ -146,12 +146,12 @@ test('the relay keeps whose session it is and which model it uses', async () => 
 	await bridge.start();
 	await until(() => statuses.filter((one) => one === 'done').length === 2);
 	await bridge.stop();
-	assert.deepEqual(created, [{ model: PHI }]);
+	assert.deepEqual(created, [{ model: QWEN }]);
 	assert.deepEqual(saved.map(({ uid }) => uid), ['ann', 'ann']);
 });
 
 test('only installed Web Art Work models are shared', async () => {
-	const models = new Models(() => undefined, async () => new Response(JSON.stringify({ models: [{ name: 'qwen3:8b' }, { name: PHI }] })));
-	assert.deepEqual(await models.installed(), [PHI]);
+	const models = new Models(() => undefined, async () => new Response(JSON.stringify({ models: [{ name: 'qwen3:8b' }, { name: QWEN }] })));
+	assert.deepEqual(await models.installed(), [QWEN]);
 	assert.deepEqual(await new Models(() => undefined, async () => Promise.reject(new Error('off'))).installed(), []);
 });
