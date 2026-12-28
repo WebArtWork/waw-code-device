@@ -85,7 +85,7 @@ interface Account {
 	previousEmail?: string;
 }
 
-const LEAVE_MS = 3_000;
+const LEAVE_MS = 6_000;
 const SAVE_MS = 15_000;
 
 /** Firestore answers a write only when it is stored, so without a connection it says nothing at all. */
@@ -173,8 +173,7 @@ export class Device {
 		this.stopped = true;
 		await this.syncing;
 		this.organizations?.stop();
-		// Its turns end at once; taking it off the lists needs the connection, which may be down.
-		await Promise.race([this.leaveAll(), new Promise((done) => setTimeout(done, LEAVE_MS).unref())]);
+		await this.leaveAll();
 		await Promise.all([...this.accounts.values()].map((account) => this.close(account)));
 		this.host.stopAll();
 		await this.link.stop();
@@ -510,10 +509,13 @@ export class Device {
 		this.leaving.add(left);
 	}
 
+	/** The turns end at once; taking the agents off the lists needs the connection, so that is waited for only a while. */
 	private async leaveAll(): Promise<void> {
 		for (const { bridge } of this.shared.values()) this.leave(bridge);
 		this.shared.clear();
-		await Promise.all(this.leaving);
+		let timer: NodeJS.Timeout | undefined;
+		await Promise.race([Promise.all(this.leaving), new Promise((done) => (timer = setTimeout(done, LEAVE_MS)))]);
+		clearTimeout(timer);
 	}
 
 	/** Lists every working agent of this device for the account's other devices, and takes the rest off. */

@@ -28,6 +28,7 @@ export class Organizations {
 	private stopList: (() => void) | undefined;
 	private retry: NodeJS.Timeout | undefined;
 	private stopped = false;
+	private changes: Promise<void> = Promise.resolve();
 
 	constructor(private readonly options: OrganizationsOptions) {
 		this.documentId = `${options.user.uid}_${options.deviceId}`;
@@ -46,7 +47,22 @@ export class Organizations {
 	}
 
 	/** `sharedAt` ties the consent to this organization. One that is shared already keeps its list of models. */
-	async share(id: string, name: string): Promise<void> {
+	share(id: string, name: string): Promise<void> {
+		return this.inTurn(() => this.startSharing(id, name));
+	}
+
+	unshare(id: string): Promise<void> {
+		return this.inTurn(() => deleteDoc(this.device(id)));
+	}
+
+	/** One change after another, so a slow share cannot undo an unshare that came after it. */
+	private inTurn(change: () => Promise<void>): Promise<void> {
+		const mine = this.changes.then(change);
+		this.changes = mine.catch(() => undefined);
+		return mine;
+	}
+
+	private async startSharing(id: string, name: string): Promise<void> {
 		const { uid, email } = this.options.user;
 		// Read from the server: what this device remembers may be older than the share.
 		if ((await getDocFromServer(this.device(id))).data()?.['shareModels'] === true) {
@@ -54,10 +70,6 @@ export class Organizations {
 			return;
 		}
 		await setDoc(this.device(id), { name: cleanName(name), agents: [], ownerUid: uid, ownerEmail: email, shareModels: true, sharedAt: serverTimestamp(), maxPrompt: MAX_MEMBER_PROMPT, updatedAt: serverTimestamp() });
-	}
-
-	async unshare(id: string): Promise<void> {
-		await deleteDoc(this.device(id));
 	}
 
 	private device(id: string) {
