@@ -38,7 +38,8 @@ const HELP = `waw-code-device ${VERSION}: this computer or server as a wawCode d
 
   waw-code-device add waw-code             wawCode itself, for local models
   waw-code-device env waw-code NAME=VALUE
-  waw-code-device model [name]             list or install local models (${LOCAL_MODELS.map((model) => model.name).join(', ')})
+  waw-code-device model                    the local models, and which one suits this computer
+  waw-code-device model qwen               install that one; or give a name (${LOCAL_MODELS.map((model) => model.name).join(', ')})
   waw-code-device ollama                   install Ollama, which runs local models
 
   waw-code-device name <name> | workspaces <folder>
@@ -254,13 +255,28 @@ async function add(args: string[]): Promise<void> {
 	if (account.state !== 'ready' && process.stdin.isTTY) await login(account, args);
 }
 
+const describe = ({ memoryGb, cores, card }: DeviceState['models']['computer']) =>
+	`${memoryGb} GB of memory, ${cores} processor cores, ${card ? `${card.name} with ${card.memoryGb} GB` : 'no graphics card found'}`;
+
 async function model(name: string | undefined): Promise<void> {
 	const list = async () => (await client.call<DeviceState>('GET', '/state')).models;
 	if (!name) {
-		const { running, models } = await list();
+		const { running, models, suggested, computer } = await list();
 		if (!running) console.log('Ollama does not run here. Install it with: waw-code-device ollama');
-		for (const one of models) console.log(`${one.name}: ${one.installed ? 'installed' : `${one.downloadGb} GB to download`}. ${one.note}`);
+		console.log(`This computer: ${describe(computer)}`);
+		for (const one of models) console.log(`${one.name}: ${one.installed ? 'installed' : `${one.downloadGb} GB to download`}. ${one.note}${one.name === suggested ? ' <- suggested' : ''}`);
+		if (!suggested) console.log('No model runs well on this computer.');
+		else if (!models.find((one) => one.name === suggested)?.installed) console.log('Install the suggested one: waw-code-device model qwen');
 		return;
+	}
+	if (name.toLowerCase() === 'qwen') {
+		const { models, suggested, computer } = await list();
+		const best = models.find((one) => one.name === suggested);
+		if (!best) throw new Error(`No model runs well on this computer (${describe(computer)}). See: waw-code-device model`);
+		console.log(`This computer: ${describe(computer)}\nSuggested: ${best.title}. ${best.note}`);
+		if (best.installed) return console.log('It is installed already.');
+		if (process.stdin.isTTY && /^n/i.test(await ask(`Download it (${best.downloadGb} GB)? [Y/n] `))) return console.log('Nothing was installed. All models: waw-code-device model');
+		name = best.name;
 	}
 	await client.call('POST', `/models/${encodeURIComponent(name)}`);
 	let last = '';
@@ -328,7 +344,7 @@ async function main(argv: string[]): Promise<void> {
 			if (command === 'unshare') return console.log(`${name} cannot use this device any more.`);
 			console.log(`Members of ${name} can now chat with this device's local models.\nYour accounts, files, commands and sessions stay private. What they write is processed on this device.`);
 			const { models } = await client.call<DeviceState>('GET', '/state');
-			if (!models.models.some((one) => one.installed)) console.log('There is no local model yet: waw-code-device model');
+			if (!models.models.some((one) => one.installed)) console.log('There is no local model yet: waw-code-device model qwen');
 			return;
 		}
 		case 'name':

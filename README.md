@@ -78,18 +78,32 @@ Then anyone signed in to your wawCode account can approve commands on this devic
 
 ## Local models
 
-[waw-llm-phi](https://github.com/WebArtWork/waw-llm-phi) and [waw-llm-qwen](https://github.com/WebArtWork/waw-llm-qwen)
-run through Ollama. The device checks memory and disk space first.
+[waw-llm-qwen](https://github.com/WebArtWork/waw-llm-qwen) runs through Ollama, in five sizes. The device looks at the
+memory, processor, graphics card and free disk space, and suggests the best one that runs well.
 
 ```shell
 waw-code-device ollama
 waw-code-device model
-waw-code-device model waw-llm-phi:4-mini
+waw-code-device model qwen
 waw-code-device add waw-code
-waw-code-device env waw-code WAW_CODE_PROVIDER=ollama WAW_CODE_MODEL=waw-llm-phi:4-mini
 ```
 
-They need 8 GB of memory and are slow without a graphics card. Use them for small jobs.
+`model` lists all of them with the suggested one marked, and `model qwen` installs the suggested one. For another one,
+give its name: `waw-code-device model waw-llm-qwen:3.5-9b`. wawCode uses the best installed one by itself.
+
+| Model | Download | Needs at least | Suggested with a graphics card of | Suggested without one, with |
+|---|---|---|---|---|
+| `waw-llm-qwen:3.5-0.8b` | 1.3 GB | 4 GB | 2 GB | 4 GB of memory |
+| `waw-llm-qwen:3.5-2b` | 2.7 GB | 8 GB | 4 GB | 8 GB, 2 cores |
+| `waw-llm-qwen:3.5-4b` | 3.3 GB | 8 GB | 6 GB | 16 GB, 4 cores |
+| `waw-llm-qwen:3.5-9b` | 6.6 GB | 16 GB | 10 GB | 32 GB, 12 cores |
+| `waw-llm-qwen:4-35b` | 37 GB | 48 GB | 48 GB | 64 GB, 12 cores |
+
+"Needs at least" is main and video memory together, and so is the last column. Cores are logical ones. These are
+estimates, not measurements: if a model is slow, install a smaller one.
+
+waw LLM Phi is not offered any more. A downloaded one stays in Ollama until you remove it:
+`ollama rm waw-llm-phi:4-mini phi4-mini:3.8b`.
 
 ## Share with an organization
 
@@ -102,7 +116,7 @@ waw-code-device share "Web Art Work"
 waw-code-device unshare "Web Art Work"
 ```
 
-- **They can:** chat with waw LLM Phi and Qwen when they are installed here.
+- **They can:** chat with the waw LLM Qwen models that are installed here.
 - **They cannot:** see or use your Codex, Claude and Grok accounts, read files, run commands or open your sessions. A
   shared model has no tools.
 - One answer is written at a time, in the order the messages came. A message has at most 24,000 characters.

@@ -12,7 +12,7 @@ import { GrokDriver } from './drivers/grok.js';
 import type { AccountDriver, AccountStatus, LoginMethod, LoginStep } from './drivers/driver.js';
 import { Link } from './link.js';
 import { MemberChat } from './members.js';
-import { Models, type ModelState } from './models.js';
+import { Models, type ModelsState } from './models.js';
 import { Organizations, type OrganizationView } from './organizations.js';
 import { RelayBridge } from './relay/bridge.js';
 import { firestoreRelayStore, organizationRelayStore } from './relay/firestore.js';
@@ -68,7 +68,7 @@ export interface DeviceState {
 	accountKinds: AccountKind[];
 	accounts: AccountView[];
 	agents: Array<Pick<HostAgent, 'name' | 'title' | 'version' | 'url' | 'token' | 'running' | 'error'>>;
-	models: { running: boolean; models: ModelState[] };
+	models: ModelsState;
 	/** The account's organizations; the members of a shared one may use this device's local models, and nothing else. */
 	organizations: OrganizationView[];
 	/** Turns of other devices that wait for a person here. */

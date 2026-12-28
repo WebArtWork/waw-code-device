@@ -1,5 +1,6 @@
-import { homedir, totalmem } from 'node:os';
+import { homedir } from 'node:os';
 import { statfs } from 'node:fs/promises';
+import { detectComputer, type Computer } from './computer.js';
 
 /** Web Art Work's local models: the original weights with our name, prompt and context (their repositories say more). */
 export interface LocalModel {
@@ -11,35 +12,38 @@ export interface LocalModel {
 	basedOn: string;
 	repository: string;
 	downloadGb: number;
+	/** Main and video memory together, below which it does not run at all. */
 	memoryGb: number;
 	context: number;
+	/** Video memory in GB that holds all of it: then it is fast. */
+	cardGb: number;
+	/** Main and video memory in GB, and processor cores, with which it is still usable when the card is too small. */
+	processor: { memoryGb: number; cores: number };
 }
 
 const GB = 1024 ** 3;
 
-export const LOCAL_MODELS: LocalModel[] = [
-	{
-		name: 'waw-llm-phi:4-mini',
-		title: 'waw LLM Phi 4 mini',
-		base: 'phi4-mini:3.8b',
-		weights: 'sha256-3c168af1dea0a414299c7d9077e100ac763370e5a98b3c53801a958a47f0a5db',
-		basedOn: 'Phi-4-mini-instruct by Microsoft',
-		repository: 'https://github.com/WebArtWork/waw-llm-phi',
-		downloadGb: 2.5,
-		memoryGb: 8,
-		context: 8192,
-	},
-	{
-		name: 'waw-llm-qwen:3.5-4b',
-		title: 'waw LLM Qwen 3.5 4B',
-		base: 'qwen3.5:4b',
-		weights: 'sha256-a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50',
-		basedOn: 'Qwen3.5-4B by Alibaba Cloud',
+const qwen = (version: string, size: string, model: Pick<LocalModel, 'weights' | 'downloadGb' | 'memoryGb' | 'cardGb' | 'processor'> & { base?: string; official?: string }): LocalModel => {
+	const { base = `qwen${version}:${size.toLowerCase()}`, official = `Qwen${version}-${size}`, ...rest } = model;
+	return {
+		name: `waw-llm-qwen:${version}-${size.toLowerCase()}`,
+		title: `waw LLM Qwen ${version} ${size}`,
+		base,
+		basedOn: `${official} by Alibaba Cloud`,
 		repository: 'https://github.com/WebArtWork/waw-llm-qwen',
-		downloadGb: 3.3,
-		memoryGb: 8,
 		context: 8192,
-	},
+		...rest,
+	};
+};
+
+/** The versions of waw-llm-qwen, from the smallest to the best. Weights and downloads are those of its version.json files. */
+export const LOCAL_MODELS: LocalModel[] = [
+	qwen('3.5', '0.8B', { weights: 'sha256-889ea3b9143cdc32146c7d530ce5f3d452ec18069086f6f4167ce9ae72a9691f', downloadGb: 1.3, memoryGb: 4, cardGb: 2, processor: { memoryGb: 4, cores: 1 } }),
+	qwen('3.5', '2B', { weights: 'sha256-e8bf47d40c5ba68baf8f3e503ee36710da6e8641cb0a670a508cff5b3f0cfbf7', downloadGb: 2.7, memoryGb: 8, cardGb: 4, processor: { memoryGb: 8, cores: 2 } }),
+	qwen('3.5', '4B', { weights: 'sha256-a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50', downloadGb: 3.3, memoryGb: 8, cardGb: 6, processor: { memoryGb: 16, cores: 4 } }),
+	qwen('3.5', '9B', { weights: 'sha256-02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d', downloadGb: 6.6, memoryGb: 16, cardGb: 10, processor: { memoryGb: 32, cores: 12 } }),
+	// Only a part of it works on each word, so with enough memory it is not slower than the smaller ones.
+	qwen('4', '35B', { base: 'qwen4:35b-a3b', official: 'Qwen4-35B-A3B', weights: 'sha256-daea797ee6a0390bb39e5326cc8655400d2adaff038a9ef663991723546af1f5', downloadGb: 37, memoryGb: 48, cardGb: 48, processor: { memoryGb: 64, cores: 12 } }),
 ];
 
 const systemPrompt = (model: LocalModel) =>
@@ -55,20 +59,50 @@ export interface ModelState {
 	fits: boolean;
 	/** Why it does not fit, or what to expect. */
 	note: string;
+	/** Where it runs well; missing when it does not. */
+	runsOn?: 'card' | 'processor';
 	progress?: { status: string; percent: number };
 	error?: string;
 }
 
+/** A computer sold with 8 GB reports a little less. */
+const has = (bytes: number, gb: number) => bytes >= gb * GB * 0.9;
+const totalMemory = (computer: Computer) => computer.memory + (computer.unified ? 0 : (computer.card?.memory ?? 0));
+
+/** Where a model runs well: on the graphics card (fast), on the processor (slow but usable), or nowhere here. */
+export function runsOn(model: LocalModel, computer: Computer): 'card' | 'processor' | undefined {
+	if (computer.card && has(computer.card.memory, model.cardGb)) return 'card';
+	return has(totalMemory(computer), model.processor.memoryGb) && computer.cores >= model.processor.cores ? 'processor' : undefined;
+}
+
 /** A download needs its size and some room to work in. */
-export function fit(model: LocalModel, machine: { memory: number; disk: number; installed: boolean }): { fits: boolean; note: string } {
-	// A computer sold with 8 GB reports a little less.
-	if (machine.memory < model.memoryGb * GB * 0.9) return { fits: false, note: `Needs ${model.memoryGb} GB of memory; this computer has ${(machine.memory / GB).toFixed(1)} GB.` };
+export function fit(model: LocalModel, computer: Computer, space: { disk: number; installed: boolean }): { fits: boolean; note: string } {
+	const memory = totalMemory(computer);
+	if (!has(memory, model.memoryGb)) return { fits: false, note: `Needs ${model.memoryGb} GB of memory; this computer has ${(memory / GB).toFixed(1)} GB${memory > computer.memory ? ', the graphics card included' : ''}.` };
 	const needed = model.downloadGb + 2;
-	if (!machine.installed && machine.disk < needed * GB) return { fits: false, note: `Needs ${needed.toFixed(1)} GB of free disk space; there is ${(machine.disk / GB).toFixed(1)} GB.` };
-	return { fits: true, note: 'Runs on this computer. Without a graphics card it answers slowly; best for small jobs.' };
+	if (!space.installed && space.disk < needed * GB) return { fits: false, note: `Needs ${needed.toFixed(1)} GB of free disk space; there is ${(space.disk / GB).toFixed(1)} GB.` };
+	const where = runsOn(model, computer);
+	if (where === 'card') return { fits: true, note: 'Runs on the graphics card, fast.' };
+	if (where) return { fits: true, note: 'Runs on the processor: slower, best for small jobs.' };
+	return { fits: true, note: 'It starts, but this computer is too weak for it: very slow.' };
+}
+
+/** The best model that runs well on this computer and has room on its disk. */
+export function suggest(computer: Computer, space: (model: LocalModel) => { disk: number; installed: boolean }): LocalModel | undefined {
+	return LOCAL_MODELS.findLast((model) => runsOn(model, computer) && fit(model, computer, space(model)).fits);
+}
+
+export interface ModelsState {
+	/** Whether Ollama answers. */
+	running: boolean;
+	models: ModelState[];
+	/** The name of the model that suits this computer best; missing when none does. */
+	suggested?: string;
+	computer: { memoryGb: number; cores: number; card?: { name: string; memoryGb: number } };
 }
 
 export class Models {
+	private detected?: Promise<Computer>;
 	private readonly progress = new Map<string, { status: string; percent: number }>();
 	private readonly errors = new Map<string, string>();
 
@@ -76,7 +110,13 @@ export class Models {
 		private readonly changed: () => void,
 		private readonly request: typeof fetch = (...args) => globalThis.fetch(...args),
 		private readonly url = ollamaUrl(process.env['OLLAMA_HOST']),
+		private readonly detect: () => Promise<Computer> = detectComputer,
 	) {}
+
+	/** Looks once, because it takes a second or more and the hardware does not change while the device runs. */
+	private computer(): Promise<Computer> {
+		return (this.detected ??= this.detect());
+	}
 
 	/** What Ollama has on this computer; undefined when it is not installed or does not run. */
 	private async names(): Promise<Set<string> | undefined> {
@@ -88,22 +128,29 @@ export class Models {
 		}
 	}
 
-	/** The installed Web Art Work models, the only ones an organization may share. */
+	/** The installed Web Art Work models, the best first: the only ones an organization may share. */
 	async installed(): Promise<string[]> {
 		const names = await this.names();
-		return LOCAL_MODELS.map((model) => model.name).filter((name) => names?.has(name));
+		return LOCAL_MODELS.map((model) => model.name).filter((name) => names?.has(name)).reverse();
 	}
 
-	async state(): Promise<{ running: boolean; models: ModelState[] }> {
-		const names = await this.names();
+	async state(): Promise<ModelsState> {
+		const [names, computer] = await Promise.all([this.names(), this.computer()]);
 		const disk = await statfs(process.env['OLLAMA_MODELS'] || homedir()).then(
 			(info) => info.bavail * info.bsize,
 			() => Number.MAX_SAFE_INTEGER,
 		);
+		const space = (model: LocalModel) => ({ disk, installed: names?.has(model.name) ?? false });
+		const suggested = suggest(computer, space)?.name;
+		const { card } = computer;
+		const gb = (bytes: number) => Math.round((bytes / GB) * 10) / 10;
 		return {
 			running: !!names,
+			...(suggested ? { suggested } : {}),
+			computer: { memoryGb: gb(computer.memory), cores: computer.cores, ...(card ? { card: { name: card.name, memoryGb: gb(card.memory) } } : {}) },
 			models: LOCAL_MODELS.map((model) => {
-				const installed = names?.has(model.name) ?? false;
+				const { installed } = space(model);
+				const where = runsOn(model, computer);
 				const progress = this.progress.get(model.name);
 				const error = this.errors.get(model.name);
 				return {
@@ -112,7 +159,8 @@ export class Models {
 					repository: model.repository,
 					downloadGb: model.downloadGb,
 					installed,
-					...fit(model, { memory: totalmem(), disk, installed }),
+					...fit(model, computer, space(model)),
+					...(where ? { runsOn: where } : {}),
 					...(progress ? { progress } : {}),
 					...(error ? { error } : {}),
 				};

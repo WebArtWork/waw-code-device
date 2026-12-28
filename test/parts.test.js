@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { readLinkCode } from '../dist/link.js';
-import { fit, LOCAL_MODELS, Models, ollamaUrl } from '../dist/models.js';
+import { computerFrom, readWindowsCards } from '../dist/computer.js';
+import { fit, LOCAL_MODELS, Models, ollamaUrl, suggest } from '../dist/models.js';
 import { RelayBridge } from '../dist/relay/bridge.js';
 import { DeviceRemoved } from '../dist/relay/store.js';
 import { nodeForService, systemUnit, userAutostart } from '../dist/service.js';
@@ -27,13 +28,45 @@ test('link codes', () => {
 	assert.throws(() => readLinkCode('aa.bb.cc'), /not a device code/);
 });
 
+const model = (name) => LOCAL_MODELS.find((one) => one.name === `waw-llm-qwen:${name}`);
+const pc = (memory, cores, card) => ({ memory: memory * GB, cores, unified: false, ...(card ? { card: { name: 'Card', memory: card * GB } } : {}) });
+const empty = (disk) => ({ disk: disk * GB, installed: false });
+
 test('a model must fit the computer', () => {
-	const [phi] = LOCAL_MODELS;
-	assert.equal(fit(phi, { memory: 4 * GB, disk: 100 * GB, installed: false }).fits, false);
-	assert.equal(fit(phi, { memory: 16 * GB, disk: 2 * GB, installed: false }).fits, false);
-	assert.equal(fit(phi, { memory: 7.7 * GB, disk: 20 * GB, installed: false }).fits, true);
+	const small = model('3.5-4b');
+	assert.equal(fit(small, pc(4, 4), empty(100)).fits, false);
+	assert.equal(fit(small, pc(16, 4), empty(2)).fits, false);
+	assert.equal(fit(small, pc(16, 4), { ...empty(2), installed: true }).fits, true);
+	assert.equal(fit(small, pc(7.7, 4), empty(20)).fits, true);
+	assert.match(fit(small, pc(7.7, 4), empty(20)).note, /too weak/);
+	assert.match(fit(small, pc(16, 4, 8), empty(20)).note, /graphics card/);
 	assert.equal(ollamaUrl('0.0.0.0'), 'http://127.0.0.1:11434');
 	assert.equal(ollamaUrl('box:1234'), 'http://box:1234');
+});
+
+test('suggests the best Qwen that runs well on the computer', () => {
+	const best = (computer, disk = 500) => suggest(computer, () => empty(disk))?.name.split(':')[1];
+	const mac = (memory) => computerFrom({ memory: { totalBytes: memory * GB }, cpu: { model: 'Apple M', cores: 10 }, gpus: [{ name: 'Apple M', vendor: 'apple' }], unifiedMemory: true });
+	assert.equal(best(pc(2, 2)), undefined);
+	assert.equal(best(pc(3.8, 2)), '3.5-0.8b');
+	assert.equal(best(pc(7.7, 4)), '3.5-2b');
+	assert.equal(best(pc(15.4, 4, 0.5)), '3.5-4b', 'a laptop without a card of its own');
+	assert.equal(best(pc(15.6, 2)), '3.5-2b', 'a small server');
+	assert.equal(best(pc(7.7, 8, 6)), '3.5-4b');
+	assert.equal(best(pc(16, 16, 12)), '3.5-9b');
+	assert.equal(best(pc(32, 16)), '3.5-9b');
+	assert.equal(best(pc(48, 16, 24)), '4-35b', 'memory of the card and the computer together');
+	assert.equal(best(pc(64, 16)), '4-35b');
+	assert.equal(best(pc(64, 16), 20), '3.5-9b', 'no room on the disk');
+	assert.deepEqual([8, 16, 48, 64].map((memory) => best(mac(memory))), ['3.5-2b', '3.5-9b', '3.5-9b', '4-35b']);
+});
+
+test('finds the graphics card with the most memory', () => {
+	const system = { memory: { totalBytes: 32 * GB }, cpu: { model: 'x', cores: 16 }, gpus: [{ name: 'Intel UHD', vendor: 'intel', vramBytes: GB }, { name: 'Radeon', vendor: 'amd' }], unifiedMemory: false };
+	assert.deepEqual(readWindowsCards('17163091968|AMD Radeon RX 7800 XT\r\n\r\nbad\r\n'), [{ name: 'AMD Radeon RX 7800 XT', memory: 17163091968 }]);
+	assert.equal(computerFrom(system, readWindowsCards('17163091968|AMD Radeon RX 7800 XT')).card.name, 'AMD Radeon RX 7800 XT');
+	assert.equal(computerFrom(system).card.name, 'Intel UHD');
+	assert.equal(computerFrom({ ...system, gpus: [] }).card, undefined);
 });
 
 /** Ollama's API, with the given weights behind the base model. */
@@ -53,20 +86,23 @@ function ollama(weights) {
 }
 
 test('installs a model from the checked weights only', async () => {
-	const [phi] = LOCAL_MODELS;
-	const good = ollama(phi.weights);
-	const models = new Models(() => undefined, good.request, 'http://o');
-	const { models: before } = await models.state();
-	if (!before[0].fits) return; // a small test computer refuses it, which the test above covers
-	await models.install(phi.name);
+	const small = model('3.5-0.8b');
+	const strong = async () => pc(64, 16);
+	const good = ollama(small.weights);
+	const models = new Models(() => undefined, good.request, 'http://o', strong);
+	await models.install(small.name);
 	const create = good.calls.find(([path]) => path === '/api/create')[1];
-	assert.equal(create.from, phi.base);
+	assert.equal(create.from, 'qwen3.5:0.8b');
 	assert.equal(create.parameters.num_ctx, 8192);
-	assert.match(create.system, /Microsoft/);
-	assert.equal((await models.state()).models[0].installed, true);
+	assert.match(create.system, /Qwen3\.5-0\.8B by Alibaba Cloud/);
+	const state = await models.state();
+	assert.equal(state.models[0].installed, true);
+	assert.deepEqual(state.computer, { memoryGb: 64, cores: 16 });
+	assert.ok(state.suggested);
 	const other = ollama('sha256-other');
-	await assert.rejects(new Models(() => undefined, other.request, 'http://o').install(phi.name), /other weights/);
+	await assert.rejects(new Models(() => undefined, other.request, 'http://o', strong).install(small.name), /other weights/);
 	assert.ok(!other.calls.some(([path]) => path === '/api/create'));
+	await assert.rejects(models.install('waw-llm-phi:4-mini'), /There is no model/);
 });
 
 test('the service runs without admin rights and refuses Node.js from a home folder', () => {
