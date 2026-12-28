@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createAgent, defineProvider, FileSessionStore, type Agent, type Event, type Provider } from '@wawjs/ai-core';
 import { ollama } from '@wawjs/ai-ollama';
-import { LOCAL_MODELS, ollamaUrl } from './models.js';
+import { LOCAL_MODELS, ollamaUrl, withNotes } from './models.js';
 import type { BridgeClient } from './relay/bridge.js';
 import { KEEP_DAYS, MAX_MEMBER_PROMPT } from './relay/model.js';
 
@@ -39,9 +39,23 @@ export function newestThatFit(messages: Messages, room = CONTEXT - RESERVED): Me
 	return messages.slice(Math.max(from, 0));
 }
 
-function localModels(): Provider {
+/** The conversation next to the instructions with notes; a message that leaves them no room goes without the notes. */
+export function fitted({ system, messages }: { system: string; messages: Messages }, noted: string): { system: string; messages: Messages } {
+	const room = CONTEXT - RESERVED;
+	const left = room - tokens(noted.slice(system.length));
+	const newest = messages.at(-1);
+	return newest && tokens(JSON.stringify(newest.content)) > left ? { system, messages: newestThatFit(messages, room) } : { system: noted, messages: newestThatFit(messages, left) };
+}
+
+export function localModels(): Provider {
 	const inner = ollama({ model: LOCAL_MODELS[0]!.name, host: ollamaUrl(process.env['OLLAMA_HOST']), think: false, keepAlive: '10m', options: { num_ctx: CONTEXT } });
-	return defineProvider({ name: inner.name, model: inner.model, chat: (request) => inner.chat({ ...request, messages: newestThatFit(request.messages) }) });
+	return defineProvider({
+		name: inner.name,
+		model: inner.model,
+		async *chat(request) {
+			yield* inner.chat({ ...request, ...fitted(request, await withNotes(request.system, request.model ?? inner.model)) });
+		},
+	});
 }
 
 export interface MemberChatOptions {

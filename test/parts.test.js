@@ -294,3 +294,46 @@ test('a command that ignores the stop ends too, also after its CLI has ended', {
 	// Its output closes only when the last process that holds it has ended.
 	assert.equal(await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 10_000, `process ${pid} still runs`))]), 'closed');
 });
+
+test('installed models get the notes of this package from their base, without a download', async () => {
+	const [first, second, third] = LOCAL_MODELS;
+	const noted = { ...first, notes: ['- Search the file before you report a missing import.', '- Кома: 1,5.'] };
+	const text = `Known weaknesses of this version:\n${noted.notes.join('\n')}`;
+	const calls = [];
+	const systems = new Map([[noted.name, 'You are waw LLM.\n\nKnown weaknesses of this version:\n- An old one.']]);
+	let names = [noted.name, noted.base, second.name, third.name];
+	const request = async (url, init) => {
+		const path = new URL(url).pathname;
+		const body = init?.body ? JSON.parse(init.body) : undefined;
+		calls.push(path);
+		if (path === '/api/tags') return Response.json({ models: names.map((name) => ({ name })) });
+		if (path === '/api/show') return Response.json({ system: systems.get(body.model), modelfile: `FROM /blobs/${noted.weights}` });
+		if (path === '/api/create') {
+			assert.equal(body.from, noted.base);
+			systems.set(body.model, body.system);
+		}
+		return new Response('{"status":"success"}\n');
+	};
+	const models = new Models(() => undefined, request, 'http://o', async () => pc(64, 16));
+	const created = () => calls.filter((path) => path === '/api/create').length;
+	// The base of the second is not here any more: it stays as it is, as creating it would download the base.
+	const catalog = [noted, { ...second, notes: ['- New.'] }, third];
+	assert.equal(await models.refreshNotes(catalog), true);
+	assert.equal(created(), 1);
+	assert.ok(systems.get(noted.name).endsWith(`APIs.\n\n${text}`));
+	assert.equal(await models.refreshNotes(catalog), true);
+	assert.equal(created(), 1, 'they are the same now');
+	await models.refreshNotes([first]);
+	assert.ok(!systems.get(noted.name).includes('Known weaknesses'), 'no notes, no line');
+	systems.set(noted.name, 'You are waw LLM.');
+	await models.refreshNotes([{ ...noted, weights: 'sha256-other' }]);
+	assert.equal(created(), 2, 'other weights stay as they are');
+	assert.ok(!calls.includes('/api/pull'));
+	const off = new Models(() => undefined, async () => { throw new Error('off'); }, 'http://o', async () => pc(64, 16));
+	assert.equal(await off.refreshNotes(catalog), false);
+	systems.set(noted.name, 'You are waw LLM.');
+	models.progress.set(noted.name, { status: 'Downloading', percent: 1 });
+	assert.equal(await models.refreshNotes([noted]), false, 'the installation that runs may fail');
+	const broken = new Models(() => undefined, async (url) => (url.endsWith('/api/show') ? Response.json({ error: 'busy' }, { status: 500 }) : Response.json({ models: [{ name: noted.name }, { name: noted.base }] })), 'http://o', async () => pc(64, 16));
+	await assert.rejects(broken.refreshNotes([noted]), /500/);
+});

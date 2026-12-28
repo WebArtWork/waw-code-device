@@ -1,6 +1,7 @@
 import { availableParallelism, homedir, totalmem } from 'node:os';
 import { statfs } from 'node:fs/promises';
 import { detectComputer, type Computer } from './computer.js';
+import { NOTES } from './notes.js';
 
 /** Web Art Work's local models: the original weights with our name, prompt and context (their repositories say more). */
 export interface LocalModel {
@@ -15,6 +16,8 @@ export interface LocalModel {
 	/** Main and video memory together, below which it does not run at all. */
 	memoryGb: number;
 	context: number;
+	/** Known weaknesses of this version, from waw-llm-qwen. */
+	notes: string[];
 	/** Video memory in GB that holds all of it: then it is fast. */
 	cardGb: number;
 	/** Main and video memory in GB, and processor cores, with which it is still usable when the card is too small. */
@@ -25,8 +28,10 @@ const GB = 1024 ** 3;
 
 const qwen = (version: string, size: string, model: Pick<LocalModel, 'weights' | 'downloadGb' | 'memoryGb' | 'cardGb' | 'processor'> & { base?: string; official?: string }): LocalModel => {
 	const { base = `qwen${version}:${size.toLowerCase()}`, official = `Qwen${version}-${size}`, ...rest } = model;
+	const name = `waw-llm-qwen:${version}-${size.toLowerCase()}`;
 	return {
-		name: `waw-llm-qwen:${version}-${size.toLowerCase()}`,
+		name,
+		notes: NOTES[name] ?? [],
 		title: `waw LLM Qwen ${version} ${size}`,
 		base,
 		basedOn: `${official} by Alibaba Cloud`,
@@ -46,8 +51,33 @@ export const LOCAL_MODELS: LocalModel[] = [
 	qwen('4', '35B', { base: 'qwen4:35b-a3b', official: 'Qwen4-35B-A3B', weights: 'sha256-daea797ee6a0390bb39e5326cc8655400d2adaff038a9ef663991723546af1f5', downloadGb: 37, memoryGb: 48, cardGb: 48, processor: { memoryGb: 64, cores: 12 } }),
 ];
 
-const systemPrompt = (model: LocalModel) =>
-	`You are waw LLM, a coding assistant by Web Art Work. If asked what you are based on, say you are based on ${model.basedOn}. You are helpful with programming. Give correct, short, practical answers. If you are not sure, say so instead of guessing. Do not invent functions, files or APIs.`;
+/** The line that the notes follow; wawCode looks for it too. */
+export const NOTES_MARKER = 'Known weaknesses of this version:';
+const noted = (text: string, notes: string) => (notes ? `${text}\n\n${NOTES_MARKER}\n${notes}` : text);
+
+/** The notes in a model's own instructions; empty when it has none. */
+export function notesIn(system: string | undefined): string {
+	const at = system?.lastIndexOf(`\n${NOTES_MARKER}\n`) ?? -1;
+	return at < 0 ? '' : system!.slice(at + NOTES_MARKER.length + 2).trim();
+}
+
+/** Instructions with the notes of a model at the end: Ollama leaves out the model's own when a request has others. */
+export async function withNotes(system: string, model: string, request: typeof fetch = (...args) => globalThis.fetch(...args), url = ollamaUrl(process.env['OLLAMA_HOST'])): Promise<string> {
+	if (!model.startsWith('waw-llm-qwen:')) return system;
+	try {
+		const response = await request(`${url}/api/show`, { method: 'POST', body: JSON.stringify({ model }), signal: AbortSignal.timeout(5000) });
+		return noted(system, notesIn(((await response.json()) as { system?: string }).system));
+	} catch {
+		// Without an answer the chat goes on without notes.
+		return system;
+	}
+}
+
+export const systemPrompt = (model: LocalModel) =>
+	noted(
+		`You are waw LLM, a coding assistant by Web Art Work. If asked what you are based on, say you are based on ${model.basedOn}. You are helpful with programming. Give correct, short, practical answers. If you are not sure, say so instead of guessing. Do not invent functions, files or APIs.`,
+		model.notes.join('\n'),
+	);
 
 export interface ModelState {
 	name: string;
@@ -211,11 +241,10 @@ export class Models {
 				if (total > 0) this.report(name, 'Downloading', Math.floor((Number(line['completed'] ?? 0) / total) * 100));
 			});
 			this.report(name, 'Checking', 100);
-			const response = await this.request(`${this.url}/api/show`, { method: 'POST', body: JSON.stringify({ model: model.base }) });
-			const { modelfile } = (await response.json()) as { modelfile?: string };
+			const { modelfile } = await this.show(model.base);
 			// Ollama tags can be updated later: these settings were made for exactly these weights.
 			if (!modelfile?.includes(model.weights)) throw new Error(`Ollama now gives other weights for ${model.base} than ${model.name} was made for. Look for an update of this package.`);
-			await this.stream('/api/create', { model: model.name, from: model.base, system: systemPrompt(model), parameters: { num_ctx: model.context } }, () => undefined);
+			await this.create(model);
 		} catch (error) {
 			this.errors.set(name, error instanceof Error ? error.message : String(error));
 			throw error;
@@ -223,6 +252,39 @@ export class Models {
 			this.progress.delete(name);
 			this.changed();
 		}
+	}
+
+	private async show(name: string, signal?: AbortSignal): Promise<{ system?: string; modelfile?: string }> {
+		const response = await this.request(`${this.url}/api/show`, { method: 'POST', body: JSON.stringify({ model: name }), ...(signal ? { signal } : {}) });
+		if (!response.ok) throw new Error(`Ollama answered ${response.status} about ${name}.`);
+		return (await response.json()) as { system?: string; modelfile?: string };
+	}
+
+	private create(model: LocalModel): Promise<void> {
+		return this.stream('/api/create', { model: model.name, from: model.base, system: systemPrompt(model), parameters: { num_ctx: model.context } }, () => undefined);
+	}
+
+	/**
+	 * Gives the installed models the notes of this package, without a download: a model whose base is not here any
+	 * more, or has other weights, stays as it is. False when Ollama does not answer or a model is being installed, to try
+	 * again later.
+	 */
+	async refreshNotes(catalog: LocalModel[] = LOCAL_MODELS): Promise<boolean> {
+		const names = await this.names();
+		if (!names) return false;
+		let all = true;
+		for (const model of catalog) {
+			if (!names.has(model.name) || !names.has(model.base)) continue;
+			if (this.progress.has(model.name)) {
+				// This installation may fail and leave the old notes.
+				all = false;
+				continue;
+			}
+			const show = (name: string) => this.show(name, AbortSignal.timeout(10_000));
+			if (notesIn((await show(model.name)).system) === model.notes.join('\n')) continue;
+			if ((await show(model.base)).modelfile?.includes(model.weights)) await this.create(model);
+		}
+		return all;
 	}
 
 	private report(name: string, status: string, percent: number): void {
