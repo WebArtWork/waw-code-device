@@ -1,5 +1,12 @@
 # @wawjs/waw-code-device
 
+## 0.4.0
+
+### Minor Changes
+
+- [#8](https://github.com/WebArtWork/waw-code-device/pull/8) [`1c01f3f`](https://github.com/WebArtWork/waw-code-device/commit/1c01f3fce84efd907b454728592d86d7130c4103) Thanks [@CrackerakiUA](https://github.com/CrackerakiUA)! - Share a device with an organization: `waw-code-device organizations`, `share` and `unshare`. Its members can chat with the
+  device's local models (waw LLM Phi and Qwen). Accounts, files, commands and sessions stay private.
+
 ## 0.3.0
 
 ### Minor Changes
