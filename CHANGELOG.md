@@ -1,5 +1,19 @@
 # @wawjs/waw-code-device
 
+## 0.5.0
+
+### Minor Changes
+
+- [#13](https://github.com/WebArtWork/waw-code-device/pull/13) [`147031e`](https://github.com/WebArtWork/waw-code-device/commit/147031e85c937b9411a914ef170e3f50c101d402) Thanks [@CrackerakiUA](https://github.com/CrackerakiUA)! - A linked agent says which model it runs, so that the wawCode app can keep the model that wrote the code from reviewing it.
+
+- [#10](https://github.com/WebArtWork/waw-code-device/pull/10) [`529e9da`](https://github.com/WebArtWork/waw-code-device/commit/529e9daef4edb42252810fd4440e85c044073c4d) Thanks [@CrackerakiUA](https://github.com/CrackerakiUA)! - Local models: all five versions of waw LLM Qwen (3.5 0.8B, 2B, 4B, 9B and Qwen 4 35B). The device looks at the memory, processor, graphics card and disk of the computer and suggests one; `waw-code-device model qwen` installs it. waw LLM Phi is not offered or shared any more; a downloaded one stays in Ollama.
+
+- [#12](https://github.com/WebArtWork/waw-code-device/pull/12) [`fabbbfc`](https://github.com/WebArtWork/waw-code-device/commit/fabbbfc5fc1ccd7d760ad5713f11d861978d1947) Thanks [@CrackerakiUA](https://github.com/CrackerakiUA)! - waw LLM Qwen gets notes about the known weaknesses of its version, also as a shared model. After an update the installed models get the new notes without a download.
+
+### Patch Changes
+
+- [#10](https://github.com/WebArtWork/waw-code-device/pull/10) [`0175281`](https://github.com/WebArtWork/waw-code-device/commit/0175281ab9cbde8b335f7215ef771fcf9b07d719) Thanks [@CrackerakiUA](https://github.com/CrackerakiUA)! - After an update, `waw-code-device setup` on Windows and macOS replaces the older device that still runs.
+
 ## 0.4.0
 
 ### Minor Changes
