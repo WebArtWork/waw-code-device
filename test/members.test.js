@@ -67,6 +67,19 @@ test('one turn at a time, in order; a stopped one does not let the others pass',
 	assert.equal(find(await third, 'done').stopReason, 'end');
 });
 
+test('conversations are deleted after a week while the device keeps running, except one that is answering', async (t) => {
+	const { asked, provider } = slowModel();
+	const members = await chat(t, provider);
+	const [quiet, busy] = await Promise.all([1, 2].map(() => members.createSession({ model: PHI })));
+	const turn = collect(members.sendMessage(busy.id, 'Hi'));
+	await until(() => asked.length === 1);
+	await members.clean();
+	await members.clean(Date.now() + 8 * 86_400_000);
+	asked[0].finish();
+	assert.equal(textIn(await turn), 'answer 1');
+	await assert.rejects(collect(members.sendMessage(quiet.id, 'Hi')), /No session/);
+});
+
 test('an old conversation is shortened from its start', () => {
 	const say = (role, text) => ({ role, content: [{ type: 'text', text }] });
 	const messages = [say('user', 'a'.repeat(3000)), say('assistant', 'b'.repeat(3000)), say('user', 'c'), say('assistant', 'd'), say('user', 'e')];

@@ -13,6 +13,7 @@ const RESERVED = 2_000;
 /** One turn of a slow computer; the others wait for it. */
 const TURN_MS = 25 * 60_000;
 const MAX_WAITING = 20;
+const CLEAN_MS = 6 * 60 * 60_000;
 
 const SYSTEM =
 	'You are waw LLM, a coding assistant by Web Art Work. You only have this conversation: no files, no commands, no internet. Work with what the message contains and ask for what is missing. Give correct, short, practical answers. If you are not sure, say so instead of guessing. Do not invent functions, files or APIs.';
@@ -61,7 +62,21 @@ export class MemberChat implements BridgeClient {
 	private readonly turns = new Map<string, AbortController>();
 	private last: Promise<void> = Promise.resolve();
 
-	constructor(private readonly options: MemberChatOptions) {}
+	private readonly sessions: FileSessionStore;
+
+	constructor(private readonly options: MemberChatOptions) {
+		this.sessions = new FileSessionStore(join(options.folder, 'sessions'));
+		const clean = () => void this.clean().catch((error: unknown) => console.error('Old conversations of members:', error));
+		clean();
+		setInterval(clean, CLEAN_MS).unref();
+	}
+
+	/** Deletes the conversations nobody used for a week, whether or not anybody writes now. */
+	async clean(now = Date.now()): Promise<void> {
+		for (const session of await this.sessions.list()) {
+			if (Date.parse(session.updatedAt) < now - KEEP_DAYS * 86_400_000 && !this.turns.has(session.id)) await this.sessions.delete(session.id);
+		}
+	}
 
 	private ready(): Promise<Agent> {
 		return (this.agent ??= this.open().catch((error: unknown) => {
@@ -75,10 +90,7 @@ export class MemberChat implements BridgeClient {
 		// Nothing is ever read from it: the agent just needs a folder that is not the person's.
 		const empty = join(folder, 'empty');
 		await mkdir(empty, { recursive: true, mode: 0o700 });
-		const agent = createAgent({ name: 'waw-llm', provider: provider ?? localModels(), system: SYSTEM, baseDir: empty, cwd: empty, tools: [], maxSteps: 1, sessions: new FileSessionStore(join(folder, 'sessions')) });
-		const old = Date.now() - KEEP_DAYS * 86_400_000;
-		for (const session of await agent.sessions.list()) if (Date.parse(session.updatedAt) < old) await agent.deleteSession(session.id);
-		return agent;
+		return createAgent({ name: 'waw-llm', provider: provider ?? localModels(), system: SYSTEM, baseDir: empty, cwd: empty, tools: [], maxSteps: 1, sessions: this.sessions });
 	}
 
 	async createSession(body: { title?: string; model?: string } = {}) {
