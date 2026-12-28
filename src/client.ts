@@ -2,8 +2,14 @@ import { readFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { controlFile, type ControlFile } from './store.js';
 
-/** Without a time limit: `fetch` gives up after 5 minutes, and a download such as Ollama's takes longer on a slow connection. */
-function send({ port, token }: ControlFile, method: string, path: string, body: unknown): Promise<{ status: number; text: string }> {
+/** How long a question to the device may take: `status` must end also when the device hangs. */
+const READ_MS = 60_000;
+
+/**
+ * Without a time limit unless `limitMs` is given: `fetch` gives up after 5 minutes, and a download such as Ollama's takes
+ * longer on a slow connection.
+ */
+function send({ port, token }: ControlFile, method: string, path: string, body: unknown, limitMs?: number): Promise<{ status: number; text: string }> {
 	return new Promise((done, refuse) => {
 		const text = body === undefined ? undefined : JSON.stringify(body);
 		const call = request(
@@ -12,6 +18,7 @@ function send({ port, token }: ControlFile, method: string, path: string, body: 
 				port,
 				method,
 				path: `/device/v1${path}`,
+				...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}),
 				headers: { authorization: `Bearer ${token}`, ...(text === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }) },
 			},
 			(response) => {
@@ -28,7 +35,10 @@ function send({ port, token }: ControlFile, method: string, path: string, body: 
 
 /** Calls the running device from the command line. */
 export class DeviceClient {
-	constructor(private readonly home: string) {}
+	constructor(
+		private readonly home: string,
+		private readonly readMs = READ_MS,
+	) {}
 
 	private async control(): Promise<ControlFile | undefined> {
 		try {
@@ -61,7 +71,8 @@ export class DeviceClient {
 		const control = await this.control();
 		const stopped = 'The device does not run. Start it with: waw-code-device start';
 		if (!control) throw new Error(stopped);
-		const { status, text } = await send(control, method, path, body).catch((error: { code?: string }) => {
+		const { status, text } = await send(control, method, path, body, method === 'GET' ? this.readMs : undefined).catch((error: { code?: string; name?: string }) => {
+			if (error.name === 'AbortError' || error.name === 'TimeoutError') throw new Error('The device does not answer. Restart it with: waw-code-device stop, then waw-code-device start');
 			throw new Error(error.code === 'ECONNREFUSED' ? stopped : 'The connection to the device was lost. See: waw-code-device status');
 		});
 		const answer = text ? (JSON.parse(text) as { error?: string }) : undefined;
