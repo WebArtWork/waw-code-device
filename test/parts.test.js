@@ -331,4 +331,9 @@ test('installed models get the notes of this package from their base, without a 
 	assert.ok(!calls.includes('/api/pull'));
 	const off = new Models(() => undefined, async () => { throw new Error('off'); }, 'http://o', async () => pc(64, 16));
 	assert.equal(await off.refreshNotes(catalog), false);
+	systems.set(noted.name, 'You are waw LLM.');
+	models.progress.set(noted.name, { status: 'Downloading', percent: 1 });
+	assert.equal(await models.refreshNotes([noted]), false, 'the installation that runs may fail');
+	const broken = new Models(() => undefined, async (url) => (url.endsWith('/api/show') ? Response.json({ error: 'busy' }, { status: 500 }) : Response.json({ models: [{ name: noted.name }, { name: noted.base }] })), 'http://o', async () => pc(64, 16));
+	await assert.rejects(broken.refreshNotes([noted]), /500/);
 });

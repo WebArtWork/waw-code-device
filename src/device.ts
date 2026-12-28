@@ -181,10 +181,22 @@ export class Device {
 			return false;
 		});
 		if (this.stopped) return;
-		if (done) {
-			this.config.notesCommit = NOTES_COMMIT;
+		if (done && (await this.saveNotesCommit())) return;
+		// Stopping while the file was written: no new timer.
+		if (!this.stopped) this.notesTimer = setTimeout(() => void this.refreshNotes(), 10 * 60_000).unref();
+	}
+
+	private async saveNotesCommit(): Promise<boolean> {
+		const before = this.config.notesCommit;
+		this.config.notesCommit = NOTES_COMMIT;
+		try {
 			await this.save();
-		} else this.notesTimer = setTimeout(() => void this.refreshNotes(), 10 * 60_000).unref();
+			return true;
+		} catch (error) {
+			this.config.notesCommit = before;
+			console.error('Notes of the local models:', error instanceof Error ? error.message : error);
+			return false;
+		}
 	}
 
 	async stop(): Promise<void> {

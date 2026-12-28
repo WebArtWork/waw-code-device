@@ -254,8 +254,9 @@ export class Models {
 		}
 	}
 
-	private async show(name: string): Promise<{ system?: string; modelfile?: string }> {
-		const response = await this.request(`${this.url}/api/show`, { method: 'POST', body: JSON.stringify({ model: name }) });
+	private async show(name: string, signal?: AbortSignal): Promise<{ system?: string; modelfile?: string }> {
+		const response = await this.request(`${this.url}/api/show`, { method: 'POST', body: JSON.stringify({ model: name }), ...(signal ? { signal } : {}) });
+		if (!response.ok) throw new Error(`Ollama answered ${response.status} about ${name}.`);
 		return (await response.json()) as { system?: string; modelfile?: string };
 	}
 
@@ -265,17 +266,25 @@ export class Models {
 
 	/**
 	 * Gives the installed models the notes of this package, without a download: a model whose base is not here any
-	 * more, or has other weights, stays as it is. False when Ollama does not answer, to try again later.
+	 * more, or has other weights, stays as it is. False when Ollama does not answer or a model is being installed, to try
+	 * again later.
 	 */
 	async refreshNotes(catalog: LocalModel[] = LOCAL_MODELS): Promise<boolean> {
 		const names = await this.names();
 		if (!names) return false;
+		let all = true;
 		for (const model of catalog) {
-			if (!names.has(model.name) || !names.has(model.base) || this.progress.has(model.name)) continue;
-			if (notesIn((await this.show(model.name)).system) === model.notes.join('\n')) continue;
-			if ((await this.show(model.base)).modelfile?.includes(model.weights)) await this.create(model);
+			if (!names.has(model.name) || !names.has(model.base)) continue;
+			if (this.progress.has(model.name)) {
+				// This installation may fail and leave the old notes.
+				all = false;
+				continue;
+			}
+			const show = (name: string) => this.show(name, AbortSignal.timeout(10_000));
+			if (notesIn((await show(model.name)).system) === model.notes.join('\n')) continue;
+			if ((await show(model.base)).modelfile?.includes(model.weights)) await this.create(model);
 		}
-		return true;
+		return all;
 	}
 
 	private report(name: string, status: string, percent: number): void {

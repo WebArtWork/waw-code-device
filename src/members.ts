@@ -39,15 +39,21 @@ export function newestThatFit(messages: Messages, room = CONTEXT - RESERVED): Me
 	return messages.slice(Math.max(from, 0));
 }
 
+/** The conversation next to the instructions with notes; a message that leaves them no room goes without the notes. */
+export function fitted({ system, messages }: { system: string; messages: Messages }, noted: string): { system: string; messages: Messages } {
+	const room = CONTEXT - RESERVED;
+	const left = room - tokens(noted.slice(system.length));
+	const newest = messages.at(-1);
+	return newest && tokens(JSON.stringify(newest.content)) > left ? { system, messages: newestThatFit(messages, room) } : { system: noted, messages: newestThatFit(messages, left) };
+}
+
 export function localModels(): Provider {
 	const inner = ollama({ model: LOCAL_MODELS[0]!.name, host: ollamaUrl(process.env['OLLAMA_HOST']), think: false, keepAlive: '10m', options: { num_ctx: CONTEXT } });
 	return defineProvider({
 		name: inner.name,
 		model: inner.model,
 		async *chat(request) {
-			const system = await withNotes(request.system, request.model ?? inner.model);
-			const room = CONTEXT - RESERVED - tokens(system.slice(request.system.length));
-			yield* inner.chat({ ...request, system, messages: newestThatFit(request.messages, room) });
+			yield* inner.chat({ ...request, ...fitted(request, await withNotes(request.system, request.model ?? inner.model)) });
 		},
 	});
 }

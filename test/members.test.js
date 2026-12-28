@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defineProvider } from '@wawjs/ai-core';
-import { localModels, MemberChat, newestThatFit } from '../dist/members.js';
+import { fitted, localModels, MemberChat, newestThatFit } from '../dist/members.js';
 import { Models } from '../dist/models.js';
 import { RelayBridge } from '../dist/relay/bridge.js';
 import { MAX_MEMBER_PROMPT, parseCommand } from '../dist/relay/model.js';
@@ -113,6 +113,10 @@ test('an old conversation is shortened from its start', () => {
 	assert.equal(newestThatFit(messages).length, 5);
 	assert.deepEqual(newestThatFit(messages, 200).map((m) => m.content[0].text), ['c', 'd', 'e']);
 	assert.equal(newestThatFit([say('user', 'x'.repeat(9000))], 200).length, 1);
+	// Notes take room from the old messages, never from the newest one.
+	const noted = `S\n${'n'.repeat(1200)}`;
+	assert.equal(fitted({ system: 'S', messages }, noted).system, noted);
+	assert.equal(fitted({ system: 'S', messages: [say('user', 'ї'.repeat(20_000))] }, noted).system, 'S');
 });
 
 test('the relay keeps whose session it is and which model it uses', async () => {
