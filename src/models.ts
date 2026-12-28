@@ -59,6 +59,8 @@ export interface ModelState {
 	fits: boolean;
 	/** Why it does not fit, or what to expect. */
 	note: string;
+	/** What there is too little of when it does not fit: the reason in `note`, for an app that translates it. */
+	missing?: { what: 'memory' | 'disk'; neededGb: number };
 	/** Where it runs well; missing when it does not. */
 	runsOn?: 'card' | 'processor';
 	progress?: { status: string; percent: number };
@@ -76,11 +78,11 @@ export function runsOn(model: LocalModel, computer: Computer): 'card' | 'process
 }
 
 /** A download needs its size and some room to work in. */
-export function fit(model: LocalModel, computer: Computer, space: { disk: number; installed: boolean }): { fits: boolean; note: string } {
+export function fit(model: LocalModel, computer: Computer, space: { disk: number; installed: boolean }): Pick<ModelState, 'fits' | 'note' | 'missing'> {
 	const memory = totalMemory(computer);
-	if (!has(memory, model.memoryGb)) return { fits: false, note: `Needs ${model.memoryGb} GB of memory; this computer has ${(memory / GB).toFixed(1)} GB${memory > computer.memory ? ', the graphics card included' : ''}.` };
+	if (!has(memory, model.memoryGb)) return { fits: false, missing: { what: 'memory', neededGb: model.memoryGb }, note: `Needs ${model.memoryGb} GB of memory; this computer has ${(memory / GB).toFixed(1)} GB${memory > computer.memory ? ', the graphics card included' : ''}.` };
 	const needed = model.downloadGb + 2;
-	if (!space.installed && space.disk < needed * GB) return { fits: false, note: `Needs ${needed.toFixed(1)} GB of free disk space; there is ${(space.disk / GB).toFixed(1)} GB.` };
+	if (!space.installed && space.disk < needed * GB) return { fits: false, missing: { what: 'disk', neededGb: Math.ceil(needed) }, note: `Needs ${needed.toFixed(1)} GB of free disk space; there is ${(space.disk / GB).toFixed(1)} GB.` };
 	const where = runsOn(model, computer);
 	if (where === 'card') return { fits: true, note: 'Runs on the graphics card, fast.' };
 	if (where) return { fits: true, note: 'Runs on the processor: slower, best for small jobs.' };

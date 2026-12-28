@@ -34,8 +34,8 @@ const empty = (disk) => ({ disk: disk * GB, installed: false });
 
 test('a model must fit the computer', () => {
 	const small = model('3.5-4b');
-	assert.equal(fit(small, pc(4, 4), empty(100)).fits, false);
-	assert.equal(fit(small, pc(16, 4), empty(2)).fits, false);
+	assert.deepEqual(fit(small, pc(4, 4), empty(100)).missing, { what: 'memory', neededGb: 8 });
+	assert.deepEqual(fit(small, pc(16, 4), empty(2)).missing, { what: 'disk', neededGb: 6 });
 	assert.equal(fit(small, pc(16, 4), { ...empty(2), installed: true }).fits, true);
 	assert.equal(fit(small, pc(7.7, 4), empty(20)).fits, true);
 	assert.match(fit(small, pc(7.7, 4), empty(20)).note, /too weak/);
