@@ -27,6 +27,6 @@ export interface RelayStore {
 	removeDevice(deviceId: string): Promise<void>;
 	watchCommands(deviceId: string, onChange: (commands: RelayCommand[], invalid: string[]) => void, onError: Failure): Promise<Unsubscribe>;
 	updateCommand(deviceId: string, id: string, patch: Partial<Pick<RelayCommand, 'status' | 'error' | 'resultSessionId'>>): Promise<void>;
-	upsertSession(deviceId: string, info: { id: string; title?: string }): Promise<void>;
+	upsertSession(deviceId: string, info: { id: string; title?: string; uid?: string }): Promise<void>;
 	appendLog(deviceId: string, sessionId: string, entries: NewLogEntry[]): Promise<void>;
 }

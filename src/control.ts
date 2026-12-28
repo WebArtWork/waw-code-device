@@ -42,6 +42,8 @@ export function controlRoutes(device: Device): Record<string, Handler> {
 			return device.setAgentEnv(id, set);
 		},
 		'DELETE /agents/:id': (_body, id) => device.removeAgent(id),
+		'POST /organizations/:id/share': (_body, id) => device.shareWith(id),
+		'DELETE /organizations/:id/share': (_body, id) => device.unshareWith(id),
 		'POST /ollama': () => device.installOllama(),
 		'POST /models/:id': (_body, id) => device.installModel(id),
 		'POST /approvals/:id': (body, id) => {

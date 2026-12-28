@@ -23,6 +23,10 @@ const HELP = `waw-code-device ${VERSION}: this computer or server as a wawCode d
   waw-code-device unlink
   waw-code-device remote-approvals on|off  may your other devices approve commands and changes
 
+  waw-code-device organizations            your organizations, and which may use this device's local models
+  waw-code-device share <organization>     let its members chat with the local models (never your accounts or files)
+  waw-code-device unshare <organization>
+
   waw-code-device add codex [name]         add a ChatGPT account (installs Codex)
   waw-code-device add claude [name]        add a Claude account (installs Claude Code)
   waw-code-device add grok [name]          add a SuperGrok or X Premium+ account (installs Grok Build)
@@ -32,7 +36,7 @@ const HELP = `waw-code-device ${VERSION}: this computer or server as a wawCode d
   waw-code-device remove <account>         sign out and delete its sessions
   waw-code-device update                   the newest Codex, Claude Code and Grok Build
 
-  waw-code-device add waw-code             wawCode itself, for an API key or local models
+  waw-code-device add waw-code             wawCode itself, for local models
   waw-code-device env waw-code NAME=VALUE
   waw-code-device model [name]             list or install local models (${LOCAL_MODELS.map((model) => model.name).join(', ')})
   waw-code-device ollama                   install Ollama, which runs local models
@@ -132,6 +136,7 @@ async function status(): Promise<void> {
 	if (!state.accounts.length) console.log('  none (waw-code-device add codex)');
 	state.accounts.forEach(printAccount);
 	for (const agent of state.agents) console.log(`  ${agent.title} ${agent.version}: ${agent.running ? 'running' : 'stopped'}${agent.error ? `, ${agent.error}` : ''}`);
+	for (const one of state.organizations.filter((item) => item.shared)) console.log(`Shared with ${one.name}: its members may use the local models`);
 	for (const model of state.models.models.filter((one) => one.installed || one.progress)) console.log(`  ${model.title}: ${model.progress ? `${model.progress.status} ${model.progress.percent}%` : 'installed'}`);
 }
 
@@ -309,6 +314,22 @@ async function main(argv: string[]): Promise<void> {
 			if (args[0] !== 'on' && args[0] !== 'off') throw new Error('Say on or off.');
 			await client.call('PATCH', '/settings', { allowRemoteApprovals: args[0] === 'on' });
 			return console.log(args[0] === 'on' ? 'Anyone signed in to your wawCode account can now approve commands and changes on this device.' : 'Approvals are answered on this device only.');
+		}
+		case 'organizations': {
+			const { organizations, linked } = await client.call<DeviceState>('GET', '/state');
+			if (!linked) throw new Error('Link this device first: waw-code-device link');
+			return console.log(organizations.map((one) => `${one.name} (${one.id}): ${one.shared ? 'may use the local models' : 'not shared'}`).join('\n') || `You are in no organization. Make one on ${SITE}/projects`);
+		}
+		case 'share':
+		case 'unshare': {
+			if (!args.length) throw new Error(`Which organization? See: waw-code-device organizations`);
+			const path = `/organizations/${encodeURIComponent(args.join(' '))}/share`;
+			const { name } = await client.call<{ name: string }>(command === 'share' ? 'POST' : 'DELETE', path);
+			if (command === 'unshare') return console.log(`${name} cannot use this device any more.`);
+			console.log(`Members of ${name} can now chat with this device's local models.\nYour accounts, files, commands and sessions stay private. What they write is processed on this device.`);
+			const { models } = await client.call<DeviceState>('GET', '/state');
+			if (!models.models.some((one) => one.installed)) console.log('There is no local model yet: waw-code-device model');
+			return;
 		}
 		case 'name':
 			await client.call('PATCH', '/settings', { name: args.join(' ') });

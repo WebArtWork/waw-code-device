@@ -11,10 +11,12 @@ import { CodexDriver } from './drivers/codex.js';
 import { GrokDriver } from './drivers/grok.js';
 import type { AccountDriver, AccountStatus, LoginMethod, LoginStep } from './drivers/driver.js';
 import { Link } from './link.js';
+import { MemberChat } from './members.js';
 import { Models, type ModelState } from './models.js';
+import { Organizations, type OrganizationView } from './organizations.js';
 import { RelayBridge } from './relay/bridge.js';
-import { firestoreRelayStore } from './relay/firestore.js';
-import { cleanName, type Decision, type PendingApproval, MAX_PROMPT } from './relay/model.js';
+import { firestoreRelayStore, organizationRelayStore } from './relay/firestore.js';
+import { cleanName, type Decision, type PendingApproval, MAX_MEMBER_PROMPT, MAX_PROMPT } from './relay/model.js';
 import { configFile, newToken, readJson, SERVICE_HOME, SERVICE_WORKSPACES, VERSION, writeJson, type AccountKind, type AccountRecord, type DeviceConfig } from './store.js';
 import { Tools } from './tools.js';
 import type { Usage } from './usage.js';
@@ -27,7 +29,7 @@ export const ACCOUNT_KINDS = Object.keys(KIND_TITLES) as AccountKind[];
 
 export class DeviceError extends Error {
 	constructor(
-		readonly status: 400 | 404 | 409,
+		readonly status: 400 | 404 | 409 | 504,
 		message: string,
 	) {
 		super(message);
@@ -67,6 +69,8 @@ export interface DeviceState {
 	accounts: AccountView[];
 	agents: Array<Pick<HostAgent, 'name' | 'title' | 'version' | 'url' | 'token' | 'running' | 'error'>>;
 	models: { running: boolean; models: ModelState[] };
+	/** The account's organizations; the members of a shared one may use this device's local models, and nothing else. */
+	organizations: OrganizationView[];
 	/** Turns of other devices that wait for a person here. */
 	approvals: PendingApproval[];
 }
@@ -79,6 +83,18 @@ interface Account {
 	installing: boolean;
 	installError?: string;
 	previousEmail?: string;
+}
+
+const LEAVE_MS = 6_000;
+const SAVE_MS = 15_000;
+
+/** Firestore answers a write only when it is stored, so without a connection it says nothing at all. */
+async function saved(write: Promise<void>): Promise<void> {
+	let timer: NodeJS.Timeout | undefined;
+	const late = new Promise<never>((_, refuse) => {
+		timer = setTimeout(() => refuse(new DeviceError(504, 'There is no connection to your account now. The change is made when it is back, if the device keeps running.')), SAVE_MS);
+	});
+	await Promise.race([write, late]).finally(() => clearTimeout(timer));
 }
 
 interface Shared {
@@ -108,7 +124,11 @@ export class Device {
 	private readonly link: Link;
 	private host!: Host;
 	private readonly shared = new Map<string, Shared>();
+	private readonly members: MemberChat;
+	private organizations?: Organizations;
 	private syncing: Promise<void> = Promise.resolve();
+	/** Bridges that are taking themselves off the lists. */
+	private readonly leaving = new Set<Promise<void>>();
 	private syncQueued = false;
 	private saving: Promise<void> = Promise.resolve();
 	private stopped = false;
@@ -117,6 +137,7 @@ export class Device {
 		this.home = options.home;
 		this.tools = options.tools ?? new Tools(options.home);
 		this.models = options.models ?? new Models(() => undefined);
+		this.members = new MemberChat({ folder: join(options.home, 'members'), models: () => this.models.installed() });
 		this.link = options.link ?? new Link(options.home, () => this.sync());
 	}
 
@@ -151,8 +172,8 @@ export class Device {
 	async stop(): Promise<void> {
 		this.stopped = true;
 		await this.syncing;
-		await Promise.all([...this.shared.values()].map(({ bridge }) => bridge.stop()));
-		this.shared.clear();
+		this.organizations?.stop();
+		await this.leaveAll();
 		await Promise.all([...this.accounts.values()].map((account) => this.close(account)));
 		this.host.stopAll();
 		await this.link.stop();
@@ -180,6 +201,7 @@ export class Device {
 			accounts: this.config.accounts.flatMap(({ id }) => this.accounts.get(id) ?? []).map((account) => this.view(account)),
 			agents: (await this.host.list()).map(({ name, title, version, url, token, running, error }) => ({ name, title, version, url, token, running, ...(error ? { error } : {}) })),
 			models: await this.models.state(),
+			organizations: this.organizations?.list() ?? [],
 			approvals: [...this.shared.values()].flatMap((shared) => shared.pending),
 		};
 	}
@@ -434,11 +456,44 @@ export class Device {
 		return this.link.signIn(idToken);
 	}
 
+	// Organizations
+
+	private organization(name: string): OrganizationView {
+		if (!this.organizations) throw new DeviceError(409, 'Link this device to your account first.');
+		const lower = name.trim().toLowerCase();
+		const all = this.organizations.list();
+		const exact = all.find((one) => one.id === name.trim());
+		if (exact) return exact;
+		const found = all.filter((one) => one.name.toLowerCase() === lower);
+		if (found.length === 1) return found[0]!;
+		throw new DeviceError(404, `${found.length ? 'Several organizations have this name; use the id' : `You are in no organization named ${name}`}. Yours: ${all.map((one) => `${one.name} (${one.id})`).join(', ') || 'none'}.`);
+	}
+
+	/** Lets the members of an organization use this device's local models. Accounts, files and sessions stay private. */
+	async shareWith(name: string): Promise<OrganizationView> {
+		const found = this.organization(name);
+		await saved(this.organizations!.share(found.id, this.config.name));
+		return { ...found, shared: true };
+	}
+
+	async unshareWith(name: string): Promise<OrganizationView> {
+		const found = this.organization(name);
+		await saved(this.organizations!.unshare(found.id));
+		return { ...found, shared: false };
+	}
+
+	/** Follows the organizations of whoever is linked now. */
+	private followOrganizations(user: { uid: string; email: string } | undefined): void {
+		if (user && this.organizations?.documentId === `${user.uid}_${this.config.id}`) return;
+		this.organizations?.stop();
+		this.organizations = user ? new Organizations({ db: this.link.firestore, user, deviceId: this.config.id, changed: () => this.sync() }) : undefined;
+	}
+
 	async unlink(): Promise<void> {
 		// The device leaves the list while it may still write there.
 		await this.syncing;
-		await Promise.all([...this.shared.values()].map(({ bridge }) => bridge.stop()));
-		this.shared.clear();
+		await this.leaveAll();
+		this.followOrganizations(undefined);
 		await this.link.signOut();
 	}
 
@@ -446,6 +501,21 @@ export class Device {
 		const shared = [...this.shared.values()].find(({ pending }) => pending.some((one) => one.callId === callId));
 		if (!shared) throw new DeviceError(404, 'This approval is not waiting any more.');
 		await shared.bridge.resolve(callId, decision);
+	}
+
+	/** Stops a bridge. Nothing waits for it here: its last write may need a connection that is down. */
+	private leave(bridge: RelayBridge): void {
+		const left: Promise<void> = bridge.stop().finally(() => this.leaving.delete(left));
+		this.leaving.add(left);
+	}
+
+	/** The turns end at once; taking the agents off the lists needs the connection, so that is waited for only a while. */
+	private async leaveAll(): Promise<void> {
+		for (const { bridge } of this.shared.values()) this.leave(bridge);
+		this.shared.clear();
+		let timer: NodeJS.Timeout | undefined;
+		await Promise.race([Promise.all(this.leaving), new Promise((done) => (timer = setTimeout(done, LEAVE_MS)))]);
+		clearTimeout(timer);
 	}
 
 	/** Lists every working agent of this device for the account's other devices, and takes the rest off. */
@@ -462,6 +532,7 @@ export class Device {
 
 	private async applySync(): Promise<void> {
 		const user = this.link.user;
+		this.followOrganizations(user);
 		const wanted = new Map<string, { agentName: string; url: string; token: string; usage?: () => string | undefined }>();
 		if (user) {
 			for (const { record, driver } of this.accounts.values()) {
@@ -480,14 +551,17 @@ export class Device {
 				if (agent.running) wanted.set(`${this.config.id}-${agent.name}`, { agentName: agent.title, url: agent.url, token: agent.token });
 			}
 		}
+		// One bridge for each organization this computer is shared with; it reaches the local models only.
+		const orgs = new Map((this.organizations?.list() ?? []).filter((one) => one.shared).map((one) => [`org:${one.id}`, one.id]));
 		const keyOf = (id: string) => {
+			if (orgs.has(id)) return JSON.stringify([user!.uid, id]);
 			const one = wanted.get(id);
 			return one ? JSON.stringify([user!.uid, this.config.name, one.agentName, one.url]) : '';
 		};
 		for (const [id, shared] of [...this.shared]) {
 			if (shared.key === keyOf(id)) continue;
 			this.shared.delete(id);
-			await shared.bridge.stop();
+			this.leave(shared.bridge);
 		}
 		for (const [id, agent] of wanted) {
 			if (this.shared.has(id)) continue;
@@ -509,7 +583,35 @@ export class Device {
 				}),
 			};
 			this.shared.set(id, shared);
-			await shared.bridge.start();
+			// Not awaited: without a connection it goes on trying, and a later change must not wait for that.
+			void shared.bridge.start();
+		}
+		for (const [id, orgId] of orgs) {
+			if (this.shared.has(id)) continue;
+			const config = this.config;
+			const shared: Shared = {
+				key: keyOf(id),
+				pending: [],
+				bridge: new RelayBridge({
+					store: organizationRelayStore(this.link.firestore, orgId, () => this.models.installed()),
+					client: this.members,
+					device: {
+						id: this.organizations!.documentId,
+						// Read at each heartbeat, so a new name needs no new bridge.
+						get name() {
+							return config.name;
+						},
+						platform: '',
+						agentName: '',
+						maxPrompt: MAX_MEMBER_PROMPT,
+					},
+					allowRemoteApprovals: () => false,
+					onState: (state, message) => (shared.error = state === 'error' ? message : undefined),
+				}),
+			};
+			this.shared.set(id, shared);
+			// Not awaited: without a connection it goes on trying, and a later change must not wait for that.
+			void shared.bridge.start();
 		}
 	}
 }

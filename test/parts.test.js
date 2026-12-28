@@ -164,6 +164,30 @@ test('sharing starts by itself once the connection is back', async () => {
 	assert.deepEqual(states, ['starting', 'error', 'on']);
 });
 
+test('a refused listener is opened again', async () => {
+	let watched = 0;
+	const states = [];
+	const bridge = new RelayBridge({
+		store: {
+			announce: async () => {},
+			watchCommands: async (_id, _onCommands, onError) => {
+				if (++watched === 1) setTimeout(() => onError(new Error('permission-denied')), 5);
+				return () => {};
+			},
+			removeDevice: async () => {},
+		},
+		client: {},
+		device: { id: 'd1', name: 'PC', platform: 'Test', agentName: 'Codex' },
+		allowRemoteApprovals: () => false,
+		onState: (state) => states.push(state),
+		heartbeatMs: 20,
+	});
+	await bridge.start();
+	await until(() => watched === 2 && states.at(-1) === 'on');
+	await bridge.stop();
+	assert.deepEqual(states, ['starting', 'on', 'error', 'on']);
+});
+
 test('an answer survives a failed write, and a lost one is not reported as done', async () => {
 	const run = async (failures) => {
 		const log = [];

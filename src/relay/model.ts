@@ -19,6 +19,8 @@ export const HEARTBEAT_MS = 30_000;
 export const KEEP_DAYS = 7;
 /** A prompt is cut to this many characters: room for a pull request's diff. */
 export const MAX_PROMPT = 70_000;
+/** The same for a member of an organization: what fits a local model. The Firestore rules know it too. */
+export const MAX_MEMBER_PROMPT = 24_000;
 /** A log entry stays far below the 1 MiB limit of a Firestore document. */
 export const MAX_ENTRY_JSON = 200_000;
 export const MAX_NAME = 80;
@@ -49,6 +51,10 @@ export interface RelayCommand {
 	text?: string;
 	callId?: string;
 	decision?: Decision;
+	/** The member of an organization who asks; missing on the account's own devices. */
+	uid?: string;
+	/** The shared model a member's new session uses. */
+	model?: string;
 	error?: string;
 	resultSessionId?: string;
 }
@@ -150,6 +156,14 @@ export function parseCommand(id: string, data: Record<string, unknown>): RelayCo
 
 	if (DECISIONS.includes(decision as Decision)) {
 		command.decision = decision as Decision;
+	}
+
+	if (typeof data['uid'] === 'string') {
+		command.uid = data['uid'].slice(0, 128);
+	}
+
+	if (typeof data['model'] === 'string') {
+		command.model = data['model'].slice(0, 100);
 	}
 
 	// What the host answered, for the device that asked.

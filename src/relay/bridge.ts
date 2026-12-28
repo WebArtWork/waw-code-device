@@ -83,7 +83,12 @@ export class RelayBridge {
 			const stopWatching = await this._opts.store.watchCommands(
 				this._opts.device.id,
 				(commands, invalid) => this._onCommands(commands, invalid),
-				(error) => this._fail(error),
+				(error) => {
+					// A refused listener ends for good. Without it the device would look online and take no commands.
+					this._fail(error);
+					clearInterval(this._heartbeat);
+					this._again();
+				},
 			);
 
 			if (this._stopped) {
@@ -97,9 +102,17 @@ export class RelayBridge {
 			clearInterval(this._heartbeat);
 			this._fail(error);
 
-			if (!this._stopped && !(error instanceof DeviceRemoved)) {
-				this._retry = setTimeout(() => void this._open(), this._opts.heartbeatMs ?? HEARTBEAT_MS);
+			if (!(error instanceof DeviceRemoved)) {
+				this._again();
 			}
+		}
+	}
+
+	private _again(): void {
+		clearTimeout(this._retry);
+
+		if (!this._stopped) {
+			this._retry = setTimeout(() => void this._open(), this._opts.heartbeatMs ?? HEARTBEAT_MS);
 		}
 	}
 
@@ -216,10 +229,17 @@ export class RelayBridge {
 			switch (command.type) {
 				case 'createSession': {
 					const session = await client.createSession(
-						command.text?.trim() ? { title: command.text.trim().slice(0, 80) } : {},
+						{
+							...(command.text?.trim() ? { title: command.text.trim().slice(0, 80) } : {}),
+							...(command.model ? { model: command.model } : {}),
+						},
 					);
 
-					await store.upsertSession(device.id, { id: session.id, ...(session.title ? { title: session.title } : {}) });
+					await store.upsertSession(device.id, {
+						id: session.id,
+						...(session.title ? { title: session.title } : {}),
+						...(command.uid ? { uid: command.uid } : {}),
+					});
 					await store.updateCommand(device.id, command.id, { status: 'done', resultSessionId: session.id });
 					return;
 				}
@@ -318,7 +338,11 @@ export class RelayBridge {
 		const first = !this._titled.has(sessionId);
 
 		this._titled.add(sessionId);
-		await store.upsertSession(device.id, { id: sessionId, ...(first ? { title: text.trim().slice(0, 60) } : {}) });
+		await store.upsertSession(device.id, {
+			id: sessionId,
+			...(first ? { title: text.trim().slice(0, 60) } : {}),
+			...(command.uid ? { uid: command.uid } : {}),
+		});
 		await write([{ n: this._next(), kind: 'user', text }]);
 
 		let ended = false;
