@@ -412,7 +412,7 @@ async function main(argv: string[]): Promise<void> {
 		case 'model':
 			return model(args[0]);
 		case 'ollama':
-			console.log('Installing Ollama...');
+			console.log('Installing Ollama (about 2 GB, this can take a while)...');
 			await client.call('POST', '/ollama');
 			return console.log('Installed.');
 		default:
