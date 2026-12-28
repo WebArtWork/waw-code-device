@@ -196,6 +196,25 @@ test('a command that waits while the device is unlinked starts nothing', async (
 	assert.equal(sent, 0);
 });
 
+test('a device says its model, and is listed also when the agent does not', async () => {
+	for (const [model, expected] of [
+		[async () => 'gpt-5', 'gpt-5'],
+		[async () => Promise.reject(new Error('busy')), undefined],
+	]) {
+		const announced = [];
+		const bridge = new RelayBridge({
+			store: { announce: async (device) => void announced.push(device), removeDevice: async () => {}, watchCommands: async () => () => {} },
+			client: {},
+			device: { id: 'd1', name: 'PC', platform: 'Test', agentName: 'Codex' },
+			allowRemoteApprovals: () => false,
+			model,
+		});
+		await bridge.start();
+		await bridge.stop();
+		assert.deepEqual(announced.map((device) => device.model), [expected]);
+	}
+});
+
 test('sharing starts by itself once the connection is back', async () => {
 	let tries = 0;
 	const states = [];

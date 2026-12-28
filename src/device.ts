@@ -597,12 +597,14 @@ export class Device {
 		}
 		for (const [id, agent] of wanted) {
 			if (this.shared.has(id)) continue;
+			const client = new AgentClient({ url: agent.url, token: agent.token });
 			const shared: Shared = {
 				key: keyOf(id),
 				pending: [],
 				bridge: new RelayBridge({
 					store: firestoreRelayStore(this.link.firestore, user!.uid),
-					client: new AgentClient({ url: agent.url, token: agent.token }),
+					client,
+					model: async () => (await client.info(AbortSignal.timeout(3000))).model,
 					device: { id, name: this.config.name, platform: process.platform, agentName: agent.agentName, machineId: this.config.id, maxPrompt: MAX_PROMPT },
 					allowRemoteApprovals: () => this.config.allowRemoteApprovals,
 					...(agent.usage ? { usage: agent.usage } : {}),
