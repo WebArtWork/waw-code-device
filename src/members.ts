@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createAgent, defineProvider, FileSessionStore, type Agent, type Event, type Provider } from '@wawjs/ai-core';
 import { ollama } from '@wawjs/ai-ollama';
-import { LOCAL_MODELS, ollamaUrl } from './models.js';
+import { LOCAL_MODELS, ollamaUrl, withNotes } from './models.js';
 import type { BridgeClient } from './relay/bridge.js';
 import { KEEP_DAYS, MAX_MEMBER_PROMPT } from './relay/model.js';
 
@@ -39,9 +39,17 @@ export function newestThatFit(messages: Messages, room = CONTEXT - RESERVED): Me
 	return messages.slice(Math.max(from, 0));
 }
 
-function localModels(): Provider {
+export function localModels(): Provider {
 	const inner = ollama({ model: LOCAL_MODELS[0]!.name, host: ollamaUrl(process.env['OLLAMA_HOST']), think: false, keepAlive: '10m', options: { num_ctx: CONTEXT } });
-	return defineProvider({ name: inner.name, model: inner.model, chat: (request) => inner.chat({ ...request, messages: newestThatFit(request.messages) }) });
+	return defineProvider({
+		name: inner.name,
+		model: inner.model,
+		async *chat(request) {
+			const system = await withNotes(request.system, request.model ?? inner.model);
+			const room = CONTEXT - RESERVED - tokens(system.slice(request.system.length));
+			yield* inner.chat({ ...request, system, messages: newestThatFit(request.messages, room) });
+		},
+	});
 }
 
 export interface MemberChatOptions {

@@ -79,6 +79,8 @@ export interface DeviceConfig {
 	/** The folder projects live in; every account works on the same files. */
 	workspaces: string;
 	accounts: AccountRecord[];
+	/** The notes the installed local models were last brought up to date with. */
+	notesCommit?: string;
 }
 
 /** What a client on this computer needs to call the running device. */

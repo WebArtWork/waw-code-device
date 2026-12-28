@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defineProvider } from '@wawjs/ai-core';
-import { MemberChat, newestThatFit } from '../dist/members.js';
+import { localModels, MemberChat, newestThatFit } from '../dist/members.js';
 import { Models } from '../dist/models.js';
 import { RelayBridge } from '../dist/relay/bridge.js';
 import { MAX_MEMBER_PROMPT, parseCommand } from '../dist/relay/model.js';
@@ -154,4 +154,26 @@ test('only installed Web Art Work models are shared', async () => {
 	const models = new Models(() => undefined, async () => new Response(JSON.stringify({ models: [{ name: 'qwen3:8b' }, { name: QWEN }] })));
 	assert.deepEqual(await models.installed(), [QWEN]);
 	assert.deepEqual(await new Models(() => undefined, async () => Promise.reject(new Error('off'))).installed(), []);
+});
+
+test('a shared model gets the notes about its version, and works without them', async (t) => {
+	const notes = 'Known weaknesses of this version:\n- Search the file first.';
+	let own = () => Response.json({ system: `You are waw LLM.\n\n${notes}` });
+	const asked = [];
+	const real = globalThis.fetch;
+	t.after(() => (globalThis.fetch = real));
+	globalThis.fetch = async (url, init) => {
+		if (String(url).endsWith('/api/show')) return own();
+		asked.push(JSON.parse(init.body));
+		return new Response('{"message":{"content":"ok"},"done":true}\n');
+	};
+	const send = async () => {
+		await collect(localModels().chat({ system: 'Rules.', model: QWEN, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }], tools: [], signal: AbortSignal.timeout(5000) }));
+		return asked.at(-1).messages[0].content;
+	};
+	assert.equal(await send(), `Rules.\n\n${notes}`);
+	own = () => Response.json({ system: 'You are waw LLM.' });
+	assert.equal(await send(), 'Rules.');
+	own = () => { throw new Error('off'); };
+	assert.equal(await send(), 'Rules.');
 });

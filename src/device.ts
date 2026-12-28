@@ -13,6 +13,7 @@ import type { AccountDriver, AccountStatus, LoginMethod, LoginStep } from './dri
 import { Link } from './link.js';
 import { MemberChat } from './members.js';
 import { Models, type ModelsState } from './models.js';
+import { NOTES_COMMIT } from './notes.js';
 import { Organizations, type OrganizationView } from './organizations.js';
 import { RelayBridge } from './relay/bridge.js';
 import { firestoreRelayStore, organizationRelayStore } from './relay/firestore.js';
@@ -132,6 +133,7 @@ export class Device {
 	private syncQueued = false;
 	private saving: Promise<void> = Promise.resolve();
 	private stopped = false;
+	private notesTimer?: NodeJS.Timeout;
 
 	constructor(private readonly options: DeviceOptions) {
 		this.home = options.home;
@@ -152,6 +154,7 @@ export class Device {
 			// The folder wawCode itself uses, so every agent works on the same projects.
 			workspaces: saved.workspaces ?? (service ? SERVICE_WORKSPACES : join(homedir(), 'AI', 'waw-code')),
 			accounts: saved.accounts ?? [],
+			...(saved.notesCommit ? { notesCommit: saved.notesCommit } : {}),
 		};
 		await this.save();
 		await mkdir(this.config.workspaces, { recursive: true });
@@ -167,10 +170,26 @@ export class Device {
 		void this.host.startAutostart();
 		await this.link.start().catch((error: unknown) => console.error('Link:', error instanceof Error ? error.message : error));
 		this.sync();
+		void this.refreshNotes();
+	}
+
+	/** Once after an update of the notes, so that notes a person tries out with the model's own setup stay. */
+	private async refreshNotes(): Promise<void> {
+		if (this.stopped || this.config.notesCommit === NOTES_COMMIT) return;
+		const done = await this.models.refreshNotes().catch((error: unknown) => {
+			console.error('Notes of the local models:', error instanceof Error ? error.message : error);
+			return false;
+		});
+		if (this.stopped) return;
+		if (done) {
+			this.config.notesCommit = NOTES_COMMIT;
+			await this.save();
+		} else this.notesTimer = setTimeout(() => void this.refreshNotes(), 10 * 60_000).unref();
 	}
 
 	async stop(): Promise<void> {
 		this.stopped = true;
+		clearTimeout(this.notesTimer);
 		await this.syncing;
 		this.organizations?.stop();
 		await this.leaveAll();

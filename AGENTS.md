@@ -20,7 +20,8 @@ itself and local models, behind the agent API of `@wawjs/ai-core`, and linked to
 | `src/usage.ts` | Limits of both subscriptions in one shape. |
 | `src/link.ts` | The device's own Google sign-in to the wawCode account, kept in `<home>/link.json`. |
 | `src/relay/` | The host side of the relay. `model.ts` and `bridge.ts` follow `src/app/feature/relay/` of the app: change both. |
-| `src/models.ts` | The waw LLM Qwen models through Ollama, only from the weights they were made for, and which one to suggest. |
+| `src/models.ts` | The waw LLM Qwen models through Ollama, only from the weights they were made for, and which one to suggest. Their system prompt ends with the notes about the version's weaknesses. |
+| `src/notes.ts`, `scripts/notes.mjs` | Those notes, copied from a commit of `waw-llm-qwen` (`node scripts/notes.mjs <commit>`); CI checks that they match. After an update the device creates the installed models again once, from their base and without a download. |
 | `src/computer.ts` | Memory, processor and graphics card of this computer. |
 | `src/service.ts`, `install.sh` | systemd service, start with the person's session, and the server script. |
 | `test/fakes/` | Stand-ins for both CLIs with the messages of the real ones. |

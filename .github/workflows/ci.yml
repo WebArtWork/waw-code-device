@@ -74,5 +74,8 @@ jobs:
         run: npm ci
       - name: Build and test
         run: npm test
+      - name: Check the notes against waw-llm-qwen
+        if: matrix.os == 'ubuntu-latest'
+        run: node scripts/notes.mjs --check
       - name: Check what the release would publish
         run: node scripts/release.mjs --dry-run --skip-build
