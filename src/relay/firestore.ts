@@ -54,8 +54,8 @@ function traffic(db: Firestore, owner: [string, string]): Pick<RelayStore, 'watc
 export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
 	const devices = collection(db, 'agentApps', APP_ID, 'users', uid, 'devices');
 	const listed = new Set<string>();
-	/** The rules in production may not know the newer fields yet: then only the first ones are sent. */
-	let extras = true;
+	/** The rules in production may not know the newer fields yet: then they are left out, the newest first. */
+	let extras = 2;
 	/** Taken off the list: an announcement that was on its way must not bring it back. */
 	let removed = false;
 
@@ -64,27 +64,30 @@ export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
 
 		async announce(device) {
 			const target = doc(devices, device.id);
-			const send = async (withExtras: boolean) => {
+			const send = async (level: number) => {
 				const data = defined({
 					name: cleanName(device.name),
 					platform: device.platform.slice(0, 40),
 					agentName: device.agentName.slice(0, 80),
 					allowRemoteApprovals: device.allowRemoteApprovals,
 					lastSeen: serverTimestamp(),
-					...(withExtras ? { machineId: device.machineId, usage: device.usage, maxPrompt: device.maxPrompt } : {}),
+					...(level > 0 ? { machineId: device.machineId, usage: device.usage, maxPrompt: device.maxPrompt } : {}),
+					...(level > 1 ? { model: device.model?.slice(0, 200) } : {}),
 				});
 				// An update of a missing document fails, which is how a removal on another device is noticed.
 				if (listed.has(device.id)) await updateDoc(target, data);
 				else await setDoc(target, data);
 			};
-			try {
-				await send(extras);
-			} catch (error) {
-				if (codeOf(error).endsWith('not-found') && listed.has(device.id)) throw new DeviceRemoved();
-				if (removed) return;
-				if (!extras || !codeOf(error).endsWith('permission-denied')) throw error;
-				await send(false);
-				extras = false;
+			for (;;) {
+				try {
+					await send(extras);
+					break;
+				} catch (error) {
+					if (codeOf(error).endsWith('not-found') && listed.has(device.id)) throw new DeviceRemoved();
+					if (removed) return;
+					if (!extras || !codeOf(error).endsWith('permission-denied')) throw error;
+					extras--;
+				}
 			}
 			listed.add(device.id);
 		},

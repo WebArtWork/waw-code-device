@@ -24,6 +24,8 @@ export interface BridgeOptions {
 	allowRemoteApprovals: () => boolean;
 	/** The account's limits, read again at each heartbeat. */
 	usage?: () => string | undefined;
+	/** The model new sessions run on, read again at each heartbeat. */
+	model?: () => Promise<string | undefined>;
 	/** Another device of the account took this one off the list. */
 	onRemoved?: () => void;
 	/** The approvals waiting for a person at this computer. */
@@ -154,11 +156,19 @@ export class RelayBridge {
 		});
 	}
 
-	private _announce() {
-		return this._opts.store.announce({
+	private async _announce() {
+		const model = await this._opts.model?.().catch(() => undefined);
+
+		// Stopped while the agent was asked: the device must not come back on the list.
+		if (this._stopped) {
+			return;
+		}
+
+		await this._opts.store.announce({
 			...this._opts.device,
 			allowRemoteApprovals: this._opts.allowRemoteApprovals(),
 			usage: this._opts.usage?.(),
+			...(model ? { model } : {}),
 		});
 	}
 
