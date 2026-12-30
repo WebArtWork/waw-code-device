@@ -150,7 +150,7 @@ async function relay(commands, options = {}) {
 			async *sendMessage(sessionId, text) {
 				seen.prompts.push(text);
 				if (options.refuse?.()) throw new Error('connection refused');
-				if (options.fail?.()) { yield { type: 'error', sessionId, code: 'provider_error', message: 'x' }; yield { type: 'done', sessionId, stopReason: 'error' }; return; }
+				if (options.fail?.()) { yield { type: 'text', sessionId, delta: 'The old conversation is lost.' }; yield { type: 'error', sessionId, code: 'provider_error', message: 'x' }; yield { type: 'done', sessionId, stopReason: 'error' }; return; }
 				const wait = new Promise((resolve) => (answered = resolve));
 				yield { type: 'approval_request', sessionId, callId: 'k1', tool: 'shell', input: {}, access: ['execute'], summary: 'run' };
 				await wait;
@@ -344,6 +344,9 @@ test('links in a repository never bring files of the computer to the agent', asy
 		await mkdir(join(copy, 'src'), { recursive: true });
 		// A junction needs no rights on Windows; a link to a file may, so it is only tried.
 		await symlink(secret, join(copy, 'src', 'pages'), 'junction');
+		await mkdir(join(copy, '.git', 'hooks'), { recursive: true });
+		await mkdir(join(copy, 'app'));
+		await symlink(join(copy, '..', 'site', '.git'), join(copy, 'app', 'pages'), 'junction');
 		await symlink(join(secret, 'README.md'), join(copy, 'README.md')).catch(() => undefined);
 		return '';
 	});

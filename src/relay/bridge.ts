@@ -447,8 +447,8 @@ export class RelayBridge {
 			controller.signal.throwIfAborted();
 
 			for await (const event of client.sendMessage(sessionId, asked.prompt, controller.signal)) {
-				// Only now has the agent taken it. A failure before any answer tells nothing: then the note goes again.
-				if (asked.note !== undefined && event.type !== 'error' && (event.type !== 'done' || event.stopReason === 'end')) {
+				// Only a turn that went through shows that the agent has it. After a failure or a stop the note goes again, which does no harm.
+				if (asked.note !== undefined && event.type === 'done' && !['error', 'cancelled'].includes(event.stopReason)) {
 					this._told.set(sessionId, asked.note);
 				}
 

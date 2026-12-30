@@ -156,7 +156,7 @@ async function about(path: string): Promise<string> {
 	/** A repository can hold links to files of this computer, and what is read here goes to the agent without asking. */
 	const own = async (name: string) => {
 		const real = await realpath(join(home, name));
-		if (!real.startsWith(home + sep) || real.startsWith(join(home, '.git') + sep)) throw new Error('outside the copy');
+		if (!real.startsWith(home + sep) || (real + sep).startsWith(join(home, '.git') + sep)) throw new Error('outside the copy');
 		return real;
 	};
 	const read = (file: string) => own(file).then((real) => readFile(real, 'utf8')).catch(() => '');
