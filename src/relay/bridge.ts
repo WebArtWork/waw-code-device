@@ -327,7 +327,7 @@ export class RelayBridge {
 	}
 
 	/** The prompt with what the agent has to know about the project: with the first message, and when it changed. */
-	private async _withProject(project: RelayProject, sessionId: string, text: string): Promise<string | undefined> {
+	private async _withProject(project: RelayProject, sessionId: string, text: string): Promise<{ prompt: string; note?: string } | undefined> {
 		const controller = new AbortController();
 		const first = !this._told.has(sessionId);
 
@@ -341,13 +341,11 @@ export class RelayBridge {
 
 			// A command such as /review must stay as it is; the next message tells.
 			if (text.startsWith('/') || this._told.get(sessionId) === note) {
-				return text;
+				return { prompt: text };
 			}
 
-			this._told.set(sessionId, note);
-
 			// At the end, so that the session is still named after the person's words.
-			return `${text}\n\n${note}`;
+			return { prompt: `${text}\n\n${note}`, note };
 		} catch (error) {
 			if (controller.signal.aborted) {
 				return undefined;
@@ -356,7 +354,7 @@ export class RelayBridge {
 			// The agent can work without it.
 			console.error('Project:', message(error));
 
-			return text;
+			return { prompt: text };
 		} finally {
 			this._preparing.delete(sessionId);
 			this._controllers.delete(controller);
@@ -417,9 +415,9 @@ export class RelayBridge {
 		try {
 			controller.signal.throwIfAborted();
 
-			const prompt = command.project && this._opts.prepare ? await this._withProject(command.project, sessionId, text) : text;
+			const asked = command.project && this._opts.prepare ? await this._withProject(command.project, sessionId, text) : { prompt: text };
 
-			if (prompt === undefined) {
+			if (!asked) {
 				// Stopped before the agent was asked.
 				buffer.push({ schemaVersion: '0.2', sessionId, seq: 0, type: 'done', stopReason: 'cancelled' } as Event);
 				ended = true;
@@ -428,7 +426,12 @@ export class RelayBridge {
 
 			controller.signal.throwIfAborted();
 
-			for await (const event of client.sendMessage(sessionId, prompt, controller.signal)) {
+			for await (const event of client.sendMessage(sessionId, asked.prompt, controller.signal)) {
+				// Only now has the agent taken it: a message that never arrived is sent again with the note.
+				if (asked.note !== undefined) {
+					this._told.set(sessionId, asked.note);
+				}
+
 				if (event.type === 'approval_request' && command.project && this._opts.autoApprove?.()) {
 					try {
 						await client.approve(sessionId, { callId: event.callId, approved: true });

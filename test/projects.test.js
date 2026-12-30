@@ -149,6 +149,7 @@ async function relay(commands, options = {}) {
 			cancel: async () => {},
 			async *sendMessage(sessionId, text) {
 				seen.prompts.push(text);
+				if (options.refuse?.()) throw new Error('connection refused');
 				const wait = new Promise((resolve) => (answered = resolve));
 				yield { type: 'approval_request', sessionId, callId: 'k1', tool: 'shell', input: {}, access: ['execute'], summary: 'run' };
 				await wait;
@@ -237,4 +238,46 @@ test('the patient connection sends, streams, and stops', async (t) => {
 	await assert.rejects(reader.read());
 	server.closeAllConnections();
 	await assert.rejects(patientFetch('http://127.0.0.1:1/'));
+});
+
+test('a redirect is followed like fetch does, without the credentials for another server', async (t) => {
+	const start = async (answer) => {
+		const server = createServer((req, res) => {
+			let body = '';
+			req.on('data', (part) => (body += part)).on('end', () => answer(req, res, body));
+		});
+		await new Promise((done) => server.listen(0, '127.0.0.1', done));
+		t.after(() => (server.closeAllConnections(), server.close()));
+		return `http://127.0.0.1:${server.address().port}`;
+	};
+	const echo = (req, res, body) => res.end(`${req.method} ${req.url} ${body} ${req.headers.authorization ?? '-'}`);
+	const other = await start(echo);
+	const url = await start((req, res, body) => {
+		const [, status, to] = /^\/(\d+)\/(.+)$/.exec(req.url) ?? [];
+		if (!status) return echo(req, res, body);
+		res.writeHead(Number(status), { location: to === 'other' ? `${other}/end` : to === 'loop' ? req.url : to === 'file' ? 'file:///etc/hosts' : '/end' }).end('moved');
+	});
+	const post = async (path) => (await patientFetch(url + path, { method: 'POST', body: 'hi', headers: { authorization: 'Bearer x', 'content-type': 'text/plain' } })).text();
+	assert.equal(await post('/307/here'), 'POST /end hi Bearer x');
+	assert.equal(await post('/308/other'), 'POST /end hi -');
+	assert.equal(await post('/302/here'), 'GET /end  Bearer x');
+	await assert.rejects(post('/307/loop'), /Too many/);
+	await assert.rejects(post('/307/file'), /not HTTP/);
+	const stop = new AbortController();
+	const whole = await patientFetch(url, { signal: stop.signal });
+	await new Promise((done) => setTimeout(done, 100));
+	stop.abort();
+	await assert.rejects(whole.text(), { name: 'AbortError' });
+});
+
+test('a message that did not reach the agent is sent again with the project', async () => {
+	let down = true;
+	const { bridge, seen, push } = await relay([], { autoApprove: () => true, prepare: async () => 'NOTE', refuse: () => down });
+	push({ id: 'c1', project });
+	await until(() => seen.updates.some((update) => /^c1 (done|error)$/.test(update)));
+	down = false;
+	push({ id: 'c2', project });
+	await until(() => seen.updates.includes('c2 done'));
+	assert.deepEqual(seen.prompts, ['Go\n\nNOTE', 'Go\n\nNOTE']);
+	await bridge.stop();
 });
