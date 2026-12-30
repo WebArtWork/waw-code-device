@@ -1,5 +1,11 @@
 # @wawjs/waw-code-device
 
+## 0.6.0
+
+### Minor Changes
+
+- [#16](https://github.com/WebArtWork/waw-code-device/pull/16) [`50c86bf`](https://github.com/WebArtWork/waw-code-device/commit/50c86bfa530127eb8da8b23d4caab6884eb2127e) Thanks [@CrackerakiUA](https://github.com/CrackerakiUA)! - Agents know the project: a session gets copies of the project's GitHub repositories, and the agent chooses the right one. `waw-code-device approvals off` lets agents work in your projects without asking. The device shows whether it is signed in to GitHub (`waw-code-device github` signs in) and posts comments that you write in wawCode. A turn no longer ends after 5 quiet minutes.
+
 ## 0.5.1
 
 ### Patch Changes
