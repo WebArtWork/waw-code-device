@@ -1,4 +1,5 @@
 // The host side of the relay, in step with src/app/feature/relay/ of WebArtWork/code.webart.work.
+import { isTarget } from '../github.js';
 import type { Event } from '@wawjs/ai-client';
 
 /**
@@ -29,7 +30,7 @@ export const FLUSH_MS = 400;
 /** How often a log entry is tried before its turn counts as failed. */
 export const LOG_TRIES = 6;
 
-export type CommandType = 'message' | 'approval' | 'cancel' | 'createSession';
+export type CommandType = 'message' | 'approval' | 'cancel' | 'createSession' | 'comment';
 export type CommandStatus = 'pending' | 'running' | 'done' | 'error';
 export type Decision = 'approve' | 'deny' | 'remember';
 
@@ -63,6 +64,8 @@ export interface RelayCommand {
 	uid?: string;
 	/** The shared model a member's new session uses. */
 	model?: string;
+	/** Only with a comment: the issue or pull request it goes under, "owner/name#25". */
+	target?: string;
 	/** Only with a message of a project's session; a code review has none. */
 	project?: RelayProject;
 	error?: string;
@@ -102,7 +105,7 @@ export interface PendingApproval {
 }
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-const TYPES: readonly CommandType[] = ['message', 'approval', 'cancel', 'createSession'];
+const TYPES: readonly CommandType[] = ['message', 'approval', 'cancel', 'createSession', 'comment'];
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 export const MAX_REPOSITORIES = 100;
 const DECISIONS: readonly Decision[] = ['approve', 'deny', 'remember'];
@@ -209,6 +212,16 @@ export function parseCommand(id: string, data: Record<string, unknown>): RelayCo
 
 	if (isId(data['resultSessionId'])) {
 		command.resultSessionId = data['resultSessionId'];
+	}
+
+	if (type === 'comment') {
+		if (!isTarget(data['target']) || !command.text?.trim()) {
+			return null;
+		}
+
+		command.target = data['target'];
+
+		return command;
 	}
 
 	if (command.type !== 'createSession' && !command.sessionId) {

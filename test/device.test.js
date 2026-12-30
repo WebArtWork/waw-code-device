@@ -7,6 +7,7 @@ import { Device } from '../dist/device.js';
 import { ClaudeDriver } from '../dist/drivers/claude.js';
 import { CodexDriver } from '../dist/drivers/codex.js';
 import { GrokDriver } from '../dist/drivers/grok.js';
+import { Github } from '../dist/github.js';
 import { Models } from '../dist/models.js';
 import { fake, folder, until } from './helpers.js';
 
@@ -18,6 +19,7 @@ async function open(home) {
 	const device = new Device({
 		home,
 		link: noLink,
+		github: new Github(async () => 'octo-cat'),
 		models: new Models(() => undefined, async () => Promise.reject(new Error('no Ollama'))),
 		makeDriver: (record, path, changed) => record.kind === 'claude' ? new ClaudeDriver(path, fake('claude'), changed) : new (record.kind === 'grok' ? GrokDriver : CodexDriver)(path, fake(record.kind), '1', changed),
 	});
@@ -54,6 +56,7 @@ test('several accounts of each kind, each with its own agent, survive a restart'
 	device = await open(home);
 	const state = await device.state();
 	assert.equal(state.name, 'Test PC');
+	assert.equal(state.github, 'octo-cat');
 	assert.deepEqual(state.accounts.map((a) => [a.id, a.url]), [work, own, claude, grok].map((a) => [a.id, a.url]));
 	await until(async () => (await device.state()).accounts[0].state === 'ready');
 	await device.removeAccount(work.id);

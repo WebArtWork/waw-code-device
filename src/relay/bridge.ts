@@ -1,3 +1,4 @@
+import type { Github } from '../github.js';
 import type { AgentClient, Event } from '@wawjs/ai-client';
 import {
 	coalesce,
@@ -27,6 +28,8 @@ export interface BridgeOptions {
 	autoApprove?: () => boolean;
 	/** Gets the project's files ready for the session and gives what the agent is told about them. */
 	prepare?: (project: RelayProject, sessionId: string, options: { first: boolean; signal: AbortSignal }) => Promise<string>;
+	/** The GitHub account of this computer, and comments written with it; missing for a computer shared with members. */
+	github?: Pick<Github, 'status' | 'comment'>;
 	/** The account's limits, read again at each heartbeat. */
 	usage?: () => string | undefined;
 	/** The model new sessions run on, read again at each heartbeat. */
@@ -166,7 +169,7 @@ export class RelayBridge {
 	}
 
 	private async _announce() {
-		const model = await this._opts.model?.().catch(() => undefined);
+		const [model, github] = await Promise.all([this._opts.model?.().catch(() => undefined), this._opts.github?.status()]);
 
 		// Stopped while the agent was asked: the device must not come back on the list.
 		if (this._stopped) {
@@ -178,6 +181,7 @@ export class RelayBridge {
 			allowRemoteApprovals: this._opts.allowRemoteApprovals(),
 			usage: this._opts.usage?.(),
 			...(model ? { model } : {}),
+			...(github ? { github } : {}),
 		});
 	}
 
@@ -288,6 +292,12 @@ export class RelayBridge {
 					await store.updateCommand(device.id, command.id, { status: 'done' });
 					return;
 				}
+
+				case 'comment':
+					if (!this._opts.github) throw new Error('This device does not write comments.');
+					await this._opts.github.comment(command.target!, command.text!);
+					await store.updateCommand(device.id, command.id, { status: 'done' });
+					return;
 
 				case 'message':
 					await this._turn(command);

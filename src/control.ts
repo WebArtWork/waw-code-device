@@ -23,6 +23,7 @@ export function controlRoutes(device: Device): Record<string, Handler> {
 				...(body['autoApprove'] !== undefined ? { autoApprove: body['autoApprove'] === true } : {}),
 				...(body['workspaces'] !== undefined ? { workspaces: text(body['workspaces']) } : {}),
 			}),
+		'POST /github': async () => ({ github: await device.checkGithub() }),
 		'POST /link/browser': async () => ({ url: await device.linkInBrowser() }),
 		'POST /link': (body) => device.linkWithToken(text(body['idToken'])),
 		'DELETE /link': () => device.unlink(),

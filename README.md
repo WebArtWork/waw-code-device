@@ -76,9 +76,11 @@ what each repository is, so "add a privacy page" goes to the website without nam
 It uses the `git` and `gh` of this computer. For private repositories, issues and pull requests sign in once:
 
 ```shell
-gh auth login
-gh auth setup-git
+waw-code-device github
 ```
+
+It opens GitHub's own sign-in of `gh` ([install it](https://cli.github.com) first). `waw-code-device status` and the
+Devices page of wawCode show the account. Comments that you write in wawCode are posted with it too.
 
 A repository that you remove from the project stays on the disk until you delete it.
 

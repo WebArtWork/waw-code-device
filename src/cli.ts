@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { DeviceClient } from './client.js';
 import { serveControl } from './control.js';
 import { Device, type AccountView, type DeviceState } from './device.js';
+import { NOT_INSTALLED, SIGNED_OUT } from './github.js';
 import { readLinkCode, SITE } from './link.js';
 import { LOCAL_MODELS } from './models.js';
-import { removeSetup, setup, startDetached } from './service.js';
-import { CONTROL_PORT, controlFile, deviceHome, newToken, readJson, VERSION, writeJson, type ControlFile } from './store.js';
+import { removeSetup, SERVICE_USER, setup, startDetached } from './service.js';
+import { CONTROL_PORT, controlFile, deviceHome, newToken, readJson, SERVICE_HOME, VERSION, writeJson, type ControlFile } from './store.js';
 import type { Usage } from './usage.js';
 
 const HELP = `waw-code-device ${VERSION}: this computer or server as a wawCode device
@@ -21,6 +22,7 @@ const HELP = `waw-code-device ${VERSION}: this computer or server as a wawCode d
 
   waw-code-device link                     connect it to your wawCode account
   waw-code-device unlink
+  waw-code-device github                   sign in to GitHub, for private repositories, issues, comments and pull requests
   waw-code-device approvals on|off         ask before commands and changes; off: agents work in your projects without asking
   waw-code-device remote-approvals on|off  may your other devices approve commands and changes
 
@@ -147,6 +149,7 @@ async function status(): Promise<void> {
 	if (state.relayError) console.log(`Connection to your other devices: ${state.relayError}`);
 	console.log(`Approvals: ${state.autoApprove ? 'off, agents work in your projects without asking' : 'on, commands and changes wait for an answer'}`);
 	console.log(`Remote approvals: ${state.allowRemoteApprovals ? 'on' : 'off'}`);
+	console.log(`GitHub: ${githubText(state.github)}`);
 	console.log(`Projects: ${state.workspaces}`);
 	console.log('Accounts:');
 	if (!state.accounts.length) console.log('  none (waw-code-device add codex)');
@@ -199,6 +202,24 @@ async function linked(state: DeviceState): Promise<void> {
 		if (/^y(es)?$/i.test(await ask('Work without asking? [y/N] '))) return approvals('off');
 	}
 	console.log('Commands and changes wait for an approval on this device.\nTo work without asking:             waw-code-device approvals off\nTo approve from your other devices:  waw-code-device remote-approvals on');
+}
+
+const githubText = (status: string | undefined) =>
+	!status ? 'not known, no answer' : status === NOT_INSTALLED ? 'the gh command is missing (https://cli.github.com), then: waw-code-device github' : status === SIGNED_OUT ? 'not signed in (waw-code-device github)' : `signed in as ${status}`;
+
+/** `gh` keeps its sign-in for each user of the computer, and the service has a user of its own. */
+async function github(): Promise<void> {
+	const { github: now } = await client.call<{ github?: string }>('POST', '/github');
+	if (now === NOT_INSTALLED) throw new Error('Install the gh command first: https://cli.github.com');
+	if (now !== SIGNED_OUT) return console.log(`GitHub: ${githubText(now)}`);
+	const gh = (...args: string[]) => {
+		const [file, all] = home === SERVICE_HOME ? ['sudo', ['-u', SERVICE_USER, '-H', 'gh', ...args]] : ['gh', args];
+		if (spawnSync(file as string, all as string[], { stdio: 'inherit' }).status !== 0) throw new Error('The sign-in to GitHub did not finish.');
+	};
+	gh('auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web');
+	gh('auth', 'setup-git', '--hostname', 'github.com');
+	const { github: then } = await client.call<{ github?: string }>('POST', '/github');
+	console.log(`GitHub: ${githubText(then)}`);
 }
 
 async function approvals(value: string | undefined): Promise<void> {
@@ -361,6 +382,8 @@ async function main(argv: string[]): Promise<void> {
 		case 'unlink':
 			await client.call('DELETE', '/link');
 			return console.log('This device is no longer linked to your wawCode account.');
+		case 'github':
+			return github();
 		case 'approvals':
 			return approvals(args[0]);
 		case 'remote-approvals': {

@@ -18,6 +18,7 @@ import { Organizations, type OrganizationView } from './organizations.js';
 import { RelayBridge } from './relay/bridge.js';
 import { firestoreRelayStore, organizationRelayStore } from './relay/firestore.js';
 import { patientFetch } from './fetch.js';
+import { Github } from './github.js';
 import { moveIn, ProjectFolders } from './projects.js';
 import { cleanName, type Decision, type PendingApproval, MAX_MEMBER_PROMPT, MAX_PROMPT } from './relay/model.js';
 import { configFile, newToken, readJson, SERVICE_HOME, SERVICE_WORKSPACES, VERSION, writeJson, type AccountKind, type AccountRecord, type DeviceConfig } from './store.js';
@@ -65,6 +66,8 @@ export interface DeviceState {
 	allowRemoteApprovals: boolean;
 	/** Agents work in the sessions of projects without asking. */
 	autoApprove: boolean;
+	/** The GitHub account of this computer, or why it has none (see github.ts). */
+	github?: string;
 	linked?: { email: string };
 	linkError?: string;
 	/** Why the connection to the other devices does not work. */
@@ -118,6 +121,7 @@ export interface DeviceOptions {
 	makeDriver?: (record: AccountRecord, folder: string, changed: () => void) => AccountDriver;
 	link?: Link;
 	projects?: ProjectFolders;
+	github?: Github;
 }
 
 /** This computer as a wawCode device: its accounts, agents and models, and the link to the person's other devices. */
@@ -133,6 +137,7 @@ export class Device {
 	private readonly members: MemberChat;
 	private organizations?: Organizations;
 	private readonly projects: ProjectFolders;
+	private readonly github: Github;
 	private syncing: Promise<void> = Promise.resolve();
 	/** Bridges that are taking themselves off the lists. */
 	private readonly leaving = new Set<Promise<void>>();
@@ -147,6 +152,7 @@ export class Device {
 		this.models = options.models ?? new Models(() => undefined);
 		this.members = new MemberChat({ folder: join(options.home, 'members'), models: () => this.models.installed() });
 		this.projects = options.projects ?? new ProjectFolders();
+		this.github = options.github ?? new Github();
 		this.link = options.link ?? new Link(options.home, () => this.sync());
 	}
 
@@ -228,6 +234,7 @@ export class Device {
 	}
 
 	async state(): Promise<DeviceState> {
+		const github = await this.github.status();
 		const relayError = [...this.shared.values()].find((shared) => shared.error)?.error;
 		return {
 			version: VERSION,
@@ -237,6 +244,7 @@ export class Device {
 			workspaces: this.config.workspaces,
 			allowRemoteApprovals: this.config.allowRemoteApprovals,
 			autoApprove: this.config.autoApprove,
+			...(github ? { github } : {}),
 			...(this.link.user ? { linked: { email: this.link.user.email } } : {}),
 			...(this.link.error ? { linkError: this.link.error } : {}),
 			...(relayError ? { relayError } : {}),
@@ -277,6 +285,12 @@ export class Device {
 	}
 
 	// Settings
+
+	/** After a sign-in to GitHub on this computer: the other devices see it at the next heartbeat. */
+	checkGithub(): Promise<string | undefined> {
+		this.github.forget();
+		return this.github.status();
+	}
 
 	async update(changes: { name?: string; allowRemoteApprovals?: boolean; autoApprove?: boolean; workspaces?: string }): Promise<void> {
 		if (changes.name !== undefined) {
@@ -623,6 +637,7 @@ export class Device {
 					device: { id, name: this.config.name, platform: process.platform, agentName: agent.agentName, machineId: this.config.id, maxPrompt: MAX_PROMPT },
 					allowRemoteApprovals: () => this.config.allowRemoteApprovals,
 					autoApprove: () => this.config.autoApprove,
+					github: this.github,
 					prepare: async (project, sessionId, { first, signal }) => {
 						const { folder, note } = await this.projects.prepare(agent.root, project, { refresh: first, signal });
 						if (first) await moveIn(client, sessionId, project.name || folder, folder);
