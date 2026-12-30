@@ -39,6 +39,8 @@ export class Github {
 	private known?: GithubStatus;
 	private at = 0;
 	private asking?: Promise<GithubStatus | undefined>;
+	/** Grows with each sign-in: an answer that was asked for before it counts for nothing. */
+	private round = 0;
 
 	constructor(
 		private readonly run: RunGh = runGh,
@@ -55,27 +57,38 @@ export class Github {
 	/** Waits for `gh`. Without a connection the last answer stays. */
 	async check(): Promise<GithubStatus | undefined> {
 		if (this.known !== undefined && Date.now() - this.at < (this.known.startsWith('!') ? MISSING_MS : KNOWN_MS)) return this.known;
-		this.asking ??= this.ask().finally(() => (this.asking = undefined));
+		if (!this.asking) {
+			const asking: Promise<GithubStatus | undefined> = this.ask(this.round).finally(() => {
+				if (this.asking === asking) this.asking = undefined;
+			});
+			this.asking = asking;
+		}
 		return this.asking;
 	}
 
 	/** After a sign-in: the next question goes to `gh`. */
 	forget(): void {
 		this.at = 0;
+		this.round++;
+		this.asking = undefined;
 	}
 
-	private async ask(): Promise<GithubStatus | undefined> {
+	private async ask(round: number): Promise<GithubStatus | undefined> {
+		let answer: GithubStatus;
 		try {
 			const login = await this.run(['api', 'user', '--hostname', 'github.com', '--jq', '.login']);
 			if (!LOGIN.test(login)) return this.known;
-			this.known = login;
+			answer = login;
 		} catch (error) {
 			const { code, message } = error as { code?: unknown; message: string };
-			if (code === 'ENOENT') this.known = NOT_INSTALLED;
-			else if (code === 4 || /gh auth login|HTTP 401/.test(message)) this.known = SIGNED_OUT;
+			if (code === 'ENOENT') answer = NOT_INSTALLED;
+			else if (code === 4 || /gh auth login|HTTP 401/.test(message)) answer = SIGNED_OUT;
 			else return this.known;
 		}
-		this.at = Date.now();
+		if (round === this.round) {
+			this.known = answer;
+			this.at = Date.now();
+		}
 		return this.known;
 	}
 

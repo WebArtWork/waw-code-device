@@ -57,7 +57,7 @@ export class RelayBridge {
 	private readonly _titled = new Set<string>();
 	private readonly _controllers = new Set<AbortController>();
 	/** Sessions whose files are being made ready: the agent cannot be told to stop yet. */
-	private readonly _preparing = new Map<string, AbortController>();
+	private readonly _preparing = new Map<string, Set<AbortController>>();
 	/** What the agent was last told about the project, by session. */
 	private readonly _told = new Map<string, string>();
 	private _heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -268,8 +268,21 @@ export class RelayBridge {
 				}
 
 				case 'cancel':
-					if (this._preparing.has(command.sessionId!)) this._preparing.get(command.sessionId!)!.abort();
-					else await client.cancel(command.sessionId!);
+					{
+						const preparing = [...(this._preparing.get(command.sessionId!) ?? [])];
+
+						for (const controller of preparing) {
+							controller.abort();
+						}
+
+						// Another message of the session may be with the agent already; with none there, that is no failure.
+						await client.cancel(command.sessionId!).catch((error) => {
+							if (!preparing.length) {
+								throw error;
+							}
+						});
+					}
+
 					await store.updateCommand(device.id, command.id, { status: 'done' });
 					return;
 
@@ -331,7 +344,9 @@ export class RelayBridge {
 		const controller = new AbortController();
 		const first = !this._told.has(sessionId);
 
-		this._preparing.set(sessionId, controller);
+		const preparing = this._preparing.get(sessionId) ?? new Set();
+
+		this._preparing.set(sessionId, preparing.add(controller));
 		this._controllers.add(controller);
 
 		try {
@@ -356,7 +371,12 @@ export class RelayBridge {
 
 			return { prompt: text };
 		} finally {
-			this._preparing.delete(sessionId);
+			preparing.delete(controller);
+
+			if (!preparing.size) {
+				this._preparing.delete(sessionId);
+			}
+
 			this._controllers.delete(controller);
 		}
 	}
@@ -427,12 +447,13 @@ export class RelayBridge {
 			controller.signal.throwIfAborted();
 
 			for await (const event of client.sendMessage(sessionId, asked.prompt, controller.signal)) {
-				// Only now has the agent taken it: a message that never arrived is sent again with the note.
-				if (asked.note !== undefined) {
+				// Only now has the agent taken it. A failure before any answer tells nothing: then the note goes again.
+				if (asked.note !== undefined && event.type !== 'error' && (event.type !== 'done' || event.stopReason === 'end')) {
 					this._told.set(sessionId, asked.note);
 				}
 
-				if (event.type === 'approval_request' && command.project && this._opts.autoApprove?.()) {
+				// A code review only reads, so whatever it asks for goes to a person.
+				if (event.type === 'approval_request' && command.project && !/^\/review\b/.test(text) && this._opts.autoApprove?.()) {
 					try {
 						await client.approve(sessionId, { callId: event.callId, approved: true });
 						continue;

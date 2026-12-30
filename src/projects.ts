@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import type { AgentClient } from '@wawjs/ai-client';
 import type { RelayProject } from './relay/model.js';
 
@@ -59,7 +59,15 @@ export class ProjectFolders {
 			if (this.busy.get(key) === job) this.busy.delete(key);
 		};
 		job.then(end, end);
-		return job;
+		const { signal } = options;
+		if (!signal) return job;
+		// Stopped while another session still copies: nobody waits for that copy.
+		return new Promise((done, refuse) => {
+			const stop = () => refuse(signal.reason);
+			if (signal.aborted) return stop();
+			signal.addEventListener('abort', stop, { once: true });
+			job.then(done, refuse).finally(() => signal.removeEventListener('abort', stop));
+		});
 	}
 
 	private async make(root: string, project: RelayProject, { refresh, signal }: { refresh: boolean; signal?: AbortSignal }): Promise<PreparedProject> {
@@ -144,7 +152,14 @@ async function moved(from: string, to: string): Promise<void> {
 
 /** What a repository is, in a line: enough to tell a website from a library. */
 async function about(path: string): Promise<string> {
-	const read = (file: string) => readFile(join(path, file), 'utf8').catch(() => '');
+	const home = await realpath(path);
+	/** A repository can hold links to files of this computer, and what is read here goes to the agent without asking. */
+	const own = async (name: string) => {
+		const real = await realpath(join(home, name));
+		if (!real.startsWith(home + sep) || real.startsWith(join(home, '.git') + sep)) throw new Error('outside the copy');
+		return real;
+	};
+	const read = (file: string) => own(file).then((real) => readFile(real, 'utf8')).catch(() => '');
 	let text = '';
 	try {
 		text = String((JSON.parse(await read('package.json')) as { description?: unknown }).description ?? '');
@@ -154,7 +169,7 @@ async function about(path: string): Promise<string> {
 	text ||= (await read('README.md')).split(/\r?\n/).find((one) => /^[A-Za-zА-Яа-яІіЇїЄє]/.test(one.trim())) ?? '';
 	const parts = [line(text, 160)];
 	for (const folder of ['src/app/pages', 'src/pages', 'app/pages']) {
-		const pages = await readdir(join(path, folder), { withFileTypes: true }).catch(() => []);
+		const pages = await own(folder).then((real) => readdir(real, { withFileTypes: true })).catch(() => []);
 		const names = pages.map((one) => one.name.replace(/\.\w+$/, '')).filter((name) => !name.startsWith('.'));
 		if (!names.length) continue;
 		parts.push(`pages in ${folder}: ${line(names.slice(0, 12).join(', '), 200)}${names.length > 12 ? ', ...' : ''}`);

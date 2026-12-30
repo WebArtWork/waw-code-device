@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { access, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, writeFile, symlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -150,6 +150,7 @@ async function relay(commands, options = {}) {
 			async *sendMessage(sessionId, text) {
 				seen.prompts.push(text);
 				if (options.refuse?.()) throw new Error('connection refused');
+				if (options.fail?.()) { yield { type: 'error', sessionId, code: 'provider_error', message: 'x' }; yield { type: 'done', sessionId, stopReason: 'error' }; return; }
 				const wait = new Promise((resolve) => (answered = resolve));
 				yield { type: 'approval_request', sessionId, callId: 'k1', tool: 'shell', input: {}, access: ['execute'], summary: 'run' };
 				await wait;
@@ -180,12 +181,16 @@ test('a session of a project works without asking when the device allows it, a r
 	await until(() => strict.bridge.pending.length === 1);
 	assert.equal(strict.seen.approved.length, 0);
 	await strict.bridge.stop();
+	const review = await relay([{ id: 'c1', project, text: '/review', open: true }], { autoApprove: () => true, prepare: async () => 'NOTE' });
+	await until(() => review.bridge.pending.length === 1);
+	assert.equal(review.seen.approved.length, 0);
+	await review.bridge.stop();
 });
 
 test('the agent hears about the project first and when it changed; the log keeps the words of the person', async () => {
 	let note = 'ONE';
 	const firsts = [];
-	const { bridge, seen, push } = await relay([{ id: 'c0', project, text: '/review' }, { id: 'c1', project }, { id: 'c2', project }], {
+	const { bridge, seen, push } = await relay([{ id: 'c0', project, text: '/compact' }, { id: 'c1', project }, { id: 'c2', project }], {
 		autoApprove: () => true,
 		prepare: async (_project, _session, { first }) => { firsts.push(first); if (note === 'FAIL') throw new Error('x'); return note; },
 	});
@@ -194,9 +199,9 @@ test('the agent hears about the project first and when it changed; the log keeps
 		push({ id, project });
 		await until(() => seen.updates.includes(`${id} done`));
 	}
-	assert.deepEqual(seen.prompts, ['/review', 'Go\n\nONE', 'Go', 'Go\n\nTWO', 'Go']);
+	assert.deepEqual(seen.prompts, ['/compact', 'Go\n\nONE', 'Go', 'Go\n\nTWO', 'Go']);
 	assert.deepEqual(firsts, [true, true, false, false, false]);
-	assert.ok(seen.log.filter((entry) => entry.kind === 'user').every((entry) => ['Go', '/review'].includes(entry.text)));
+	assert.ok(seen.log.filter((entry) => entry.kind === 'user').every((entry) => ['Go', '/compact'].includes(entry.text)));
 	await bridge.stop();
 });
 
@@ -280,4 +285,63 @@ test('a message that did not reach the agent is sent again with the project', as
 	await until(() => seen.updates.includes('c2 done'));
 	assert.deepEqual(seen.prompts, ['Go\n\nNOTE', 'Go\n\nNOTE']);
 	await bridge.stop();
+});
+
+test('a turn that failed before the agent answered does not count as told', async () => {
+	let failing = true;
+	const { bridge, seen, push } = await relay([], { autoApprove: () => true, prepare: async () => 'NOTE', fail: () => failing });
+	push({ id: 'c1', project });
+	await until(() => seen.updates.includes('c1 done'));
+	failing = false;
+	push({ id: 'c2', project });
+	await until(() => seen.updates.includes('c2 done'));
+	assert.deepEqual(seen.prompts, ['Go\n\nNOTE', 'Go\n\nNOTE']);
+	await bridge.stop();
+});
+
+test('Stop reaches every message that is still being prepared', async () => {
+	let waiting = 0;
+	const { bridge, seen, push } = await relay([], {
+		prepare: (_project, _session, { signal }) => new Promise((_done, refuse) => { waiting++; signal.addEventListener('abort', () => refuse(signal.reason)); }),
+	});
+	push({ id: 'c1', project });
+	push({ id: 'c2', project });
+	await until(() => waiting === 2);
+	push({ id: 'c3', type: 'cancel' });
+	await until(() => ['c1 done', 'c2 done', 'c3 done'].every((one) => seen.updates.includes(one)));
+	assert.deepEqual(seen.prompts, []);
+	await bridge.stop();
+});
+
+test('a stopped session does not wait for the copy another one makes', async (t) => {
+	const root = await folder(t);
+	let finish;
+	const folders = new ProjectFolders((file, args) => (args.includes('clone') ? new Promise((_done, refuse) => (finish = () => refuse(new Error('x')))) : Promise.resolve('')));
+	const project = { id: 'p1', name: 'Shop', repositories: ['o/site'] };
+	const first = folders.prepare(root, project, { refresh: true });
+	await until(() => finish);
+	const stopped = new AbortController();
+	const second = folders.prepare(root, project, { refresh: true, signal: stopped.signal });
+	stopped.abort();
+	await assert.rejects(second, { name: 'AbortError' });
+	finish();
+	assert.match((await first).note, /not on this computer/);
+});
+
+test('links in a repository never bring files of the computer to the agent', async (t) => {
+	const root = await folder(t);
+	const secret = await folder(t);
+	await writeFile(join(secret, 'README.md'), 'https://user:hunter2@example.com');
+	const folders = new ProjectFolders(async (_file, args) => {
+		if (!args.includes('clone')) return '';
+		const copy = args.at(-1);
+		await mkdir(join(copy, 'src'), { recursive: true });
+		// A junction needs no rights on Windows; a link to a file may, so it is only tried.
+		await symlink(secret, join(copy, 'src', 'pages'), 'junction');
+		await symlink(join(secret, 'README.md'), join(copy, 'README.md')).catch(() => undefined);
+		return '';
+	});
+	const { note } = await folders.prepare(root, { id: 'p1', name: 'Shop', repositories: ['o/site'] }, { refresh: true });
+	assert.match(note, /- o\/site: folder site/);
+	assert.doesNotMatch(note, /hunter2|pages in/);
 });

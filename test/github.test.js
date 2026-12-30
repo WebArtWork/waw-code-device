@@ -81,3 +81,17 @@ test('a slow gh holds nobody up, and its answer is there the next time', async (
 	assert.equal(await whole, 'octo-cat');
 	assert.equal(await github.status(), 'octo-cat');
 });
+
+test('an answer from before the sign-in does not count after it', async () => {
+	const answers = [];
+	const github = new Github(() => new Promise((done, refuse) => answers.push({ done, refuse })));
+	const before = github.check();
+	github.forget();
+	const after = github.check();
+	assert.equal(answers.length, 2);
+	answers[1].done('octo-cat');
+	assert.equal(await after, 'octo-cat');
+	answers[0].refuse(failure(4));
+	await before;
+	assert.equal(await github.check(), 'octo-cat');
+});

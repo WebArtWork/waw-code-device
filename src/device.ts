@@ -87,6 +87,8 @@ interface Account {
 	record: AccountRecord;
 	driver: AccountDriver;
 	agent: AccountAgent;
+	/** Where it works until it starts again, also when the setting has changed since. */
+	root: string;
 	server?: AgentServer;
 	installing: boolean;
 	installError?: string;
@@ -137,6 +139,8 @@ export class Device {
 	private readonly members: MemberChat;
 	private organizations?: Organizations;
 	private readonly projects: ProjectFolders;
+	/** Where the host's agents work, each in a folder of its name, until the device starts again. */
+	private agentsRoot = '';
 	private readonly github: Github;
 	private syncing: Promise<void> = Promise.resolve();
 	/** Bridges that are taking themselves off the lists. */
@@ -172,10 +176,11 @@ export class Device {
 		};
 		await this.save();
 		await mkdir(this.config.workspaces, { recursive: true });
+		this.agentsRoot = basename(this.config.workspaces) === 'waw-code' ? dirname(this.config.workspaces) : this.config.workspaces;
 		this.host = new Host({
 			root: join(this.home, 'host'),
 			// The host adds the agent's name to its folder.
-			workspaces: this.hostRoot(),
+			workspaces: this.agentsRoot,
 			corsOrigins: APP_ORIGINS,
 			onChange: () => this.sync(),
 		});
@@ -222,10 +227,6 @@ export class Device {
 		await Promise.all([...this.accounts.values()].map((account) => this.close(account)));
 		this.host.stopAll();
 		await this.link.stop();
-	}
-
-	private hostRoot(): string {
-		return basename(this.config.workspaces) === 'waw-code' ? dirname(this.config.workspaces) : this.config.workspaces;
 	}
 
 	private save(): Promise<void> {
@@ -352,15 +353,16 @@ export class Device {
 			(record.kind === 'claude'
 				? new ClaudeDriver(folder, () => this.tools.command('claude'), changed)
 				: new (record.kind === 'grok' ? GrokDriver : CodexDriver)(folder, () => this.tools.command(record.kind), VERSION, changed));
+		const root = this.config.workspaces;
 		const agent = new AccountAgent({
 			name: this.title(record),
 			version: VERSION,
 			description: `${KIND_TITLES[record.kind]} on ${this.config.name}`,
 			folder,
-			workspaces: this.config.workspaces,
+			workspaces: root,
 			driver,
 		});
-		const account: Account = { record, driver, agent, installing: !this.options.makeDriver && !this.tools.version(record.kind) };
+		const account: Account = { record, driver, agent, root, installing: !this.options.makeDriver && !this.tools.version(record.kind) };
 		this.accounts.set(record.id, account);
 		const taken = new Set(this.config.accounts.filter((one) => one !== record).map((one) => one.port));
 		let port = await freePort(record.port || FIRST_ACCOUNT_PORT, taken);
@@ -595,13 +597,13 @@ export class Device {
 		this.followOrganizations(user);
 		const wanted = new Map<string, { agentName: string; url: string; token: string; root: string; usage?: () => string | undefined }>();
 		if (user) {
-			for (const { record, driver } of this.accounts.values()) {
+			for (const { record, driver, root } of this.accounts.values()) {
 				if (driver.status().state !== 'ready') continue;
 				wanted.set(`${this.config.id}-${record.id}`, {
 					agentName: this.title(record),
 					url: `http://127.0.0.1:${record.port}`,
 					token: record.token,
-					root: this.config.workspaces,
+					root,
 					usage: () => {
 						const usage = driver.usage();
 						return usage && JSON.stringify(usage);
@@ -609,7 +611,7 @@ export class Device {
 				});
 			}
 			for (const agent of await this.host.list()) {
-				if (agent.running) wanted.set(`${this.config.id}-${agent.name}`, { agentName: agent.title, url: agent.url, token: agent.token, root: join(this.hostRoot(), agent.name) });
+				if (agent.running) wanted.set(`${this.config.id}-${agent.name}`, { agentName: agent.title, url: agent.url, token: agent.token, root: join(this.agentsRoot, agent.name) });
 			}
 		}
 		// One bridge for each organization this computer is shared with; it reaches the local models only.
