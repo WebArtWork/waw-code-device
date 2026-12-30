@@ -355,7 +355,7 @@ export class RelayBridge {
 			controller.signal.throwIfAborted();
 
 			// A command such as /review must stay as it is; the next message tells.
-			if (text.startsWith('/') || this._told.get(sessionId) === note) {
+			if (text.trimStart().startsWith('/') || this._told.get(sessionId) === note) {
 				return { prompt: text };
 			}
 
@@ -453,7 +453,7 @@ export class RelayBridge {
 				}
 
 				// A code review only reads, so whatever it asks for goes to a person.
-				if (event.type === 'approval_request' && command.project && !/^\/review\b/.test(text) && this._opts.autoApprove?.()) {
+				if (event.type === 'approval_request' && command.project && !/^\/review\b/i.test(text.trim()) && this._opts.autoApprove?.()) {
 					try {
 						await client.approve(sessionId, { callId: event.callId, approved: true });
 						continue;

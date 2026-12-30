@@ -181,10 +181,16 @@ test('a session of a project works without asking when the device allows it, a r
 	await until(() => strict.bridge.pending.length === 1);
 	assert.equal(strict.seen.approved.length, 0);
 	await strict.bridge.stop();
-	const review = await relay([{ id: 'c1', project, text: '/review', open: true }], { autoApprove: () => true, prepare: async () => 'NOTE' });
-	await until(() => review.bridge.pending.length === 1);
-	assert.equal(review.seen.approved.length, 0);
-	await review.bridge.stop();
+	// The driver trims a command, so a space before it changes nothing; also when the project is told already.
+	for (const text of ['/review', ' \n/review the last commit']) {
+		for (const before of [[], [{ id: 'c0', project }]]) {
+			const review = await relay([...before, { id: 'c1', project, text, open: true }], { autoApprove: () => true, prepare: async () => 'NOTE' });
+			await until(() => review.bridge.pending.length === 1);
+			assert.equal(review.seen.approved.length, before.length);
+			assert.equal(review.seen.prompts.at(-1), text);
+			await review.bridge.stop();
+		}
+	}
 });
 
 test('the agent hears about the project first and when it changed; the log keeps the words of the person', async () => {
