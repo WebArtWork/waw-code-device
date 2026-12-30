@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -64,7 +64,8 @@ export class ProjectFolders {
 
 	private async make(root: string, project: RelayProject, { refresh, signal }: { refresh: boolean; signal?: AbortSignal }): Promise<PreparedProject> {
 		await mkdir(root, { recursive: true });
-		const mark = `-${project.id.slice(0, 8)}`;
+		// Of the whole id, and in small letters: Windows and macOS do not tell "Ab" from "aB" in a name.
+		const mark = `-${createHash('sha256').update(project.id).digest('hex').slice(0, 12)}`;
 		// Found by its id, so a renamed project keeps its folder.
 		const folder =
 			(await readdir(root, { withFileTypes: true })).find((one) => one.isDirectory() && one.name.endsWith(mark))?.name ??

@@ -71,3 +71,13 @@ test('a device announces its account and posts a comment once; a shared one neve
 		assert.equal(announced[0].github, own ? 'octo-cat' : undefined);
 	}
 });
+
+test('a slow gh holds nobody up, and its answer is there the next time', async () => {
+	let answer;
+	const github = new Github(() => new Promise((done) => (answer = done)), 20);
+	assert.equal(await github.status(), undefined);
+	const whole = github.check();
+	answer('octo-cat');
+	assert.equal(await whole, 'octo-cat');
+	assert.equal(await github.status(), 'octo-cat');
+});

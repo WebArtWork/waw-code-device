@@ -13,6 +13,8 @@ export const MAX_COMMENT = 65_000;
 const TARGET = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100})#([1-9]\d{0,9})$/;
 const LOGIN = /^[A-Za-z0-9_-]{1,60}$/;
 const ANSWER_MS = 20_000;
+/** Nobody waits longer than this to hear whether the device runs; `gh` goes on and the next question gets its answer. */
+const SOON_MS = 1500;
 /** An account that works is asked about rarely, a missing one again soon. */
 const KNOWN_MS = 5 * 60_000;
 const MISSING_MS = 25_000;
@@ -38,10 +40,20 @@ export class Github {
 	private at = 0;
 	private asking?: Promise<GithubStatus | undefined>;
 
-	constructor(private readonly run: RunGh = runGh) {}
+	constructor(
+		private readonly run: RunGh = runGh,
+		private readonly soonMs = SOON_MS,
+	) {}
 
-	/** Undefined while it is not known: without a connection the last answer stays. */
+	/** Soon, so perhaps the last answer. Undefined while it is not known. */
 	async status(): Promise<GithubStatus | undefined> {
+		let timer: NodeJS.Timeout | undefined;
+		const late = new Promise<GithubStatus | undefined>((done) => (timer = setTimeout(() => done(this.known), this.soonMs)));
+		return Promise.race([this.check(), late]).finally(() => clearTimeout(timer));
+	}
+
+	/** Waits for `gh`. Without a connection the last answer stays. */
+	async check(): Promise<GithubStatus | undefined> {
 		if (this.known !== undefined && Date.now() - this.at < (this.known.startsWith('!') ? MISSING_MS : KNOWN_MS)) return this.known;
 		this.asking ??= this.ask().finally(() => (this.asking = undefined));
 		return this.asking;

@@ -68,7 +68,7 @@ test('a project gets a folder with its repositories, and the agent learns what t
 	const folders = new ProjectFolders(hub.run.bind(hub));
 	const project = { id: 'AbCdEfGhIj', name: 'My Shop!', repositories: ['o/site', 'o/lib', 'p/lib', 'o/missing'] };
 	const made = await folders.prepare(root, project, { refresh: true });
-	assert.equal(made.folder, 'my-shop-AbCdEfGh');
+	assert.match(made.folder, /^my-shop-[0-9a-f]{12}$/);
 	assert.deepEqual((await readdir(join(root, made.folder))).sort(), ['lib', 'p-lib', 'site']);
 	assert.match(made.note, /^<project>\nThe wawCode project "My Shop!"/);
 	assert.match(made.note, /- o\/site: folder site; The b shop \/b site; pages in src\/app\/pages: cart, landing\n/);
@@ -97,11 +97,19 @@ test('sessions that start together make one copy, and a stopped one leaves nothi
 	stopped.abort();
 	await assert.rejects(folders.prepare(root, project, { refresh: true, signal: stopped.signal }));
 	const [one, two] = await Promise.all([folders.prepare(root, project, { refresh: true }), folders.prepare(root, project, { refresh: true })]);
-	assert.equal(one.folder, 'project-p1');
+	assert.match(one.folder, /^project-[0-9a-f]{12}$/);
 	assert.equal(one.note, two.note);
 	assert.match(one.note, /gh auth login/);
 	assert.equal(hub.calls.filter((call) => call.includes('clone')).length, 1);
-	assert.deepEqual(await readdir(join(root, 'project-p1')), ['site']);
+	assert.deepEqual(await readdir(join(root, one.folder)), ['site']);
+});
+
+test('projects whose ids look alike never share a folder', async (t) => {
+	const root = await folder(t);
+	const folders = new ProjectFolders(async () => '');
+	const names = [];
+	for (const id of ['abcdefgh111', 'abcdefgh222', 'ABCDEFGH111']) names.push((await folders.prepare(root, { id, name: 'Shop', repositories: [] }, { refresh: true })).folder.toLowerCase());
+	assert.equal(new Set(names).size, 3);
 });
 
 test('only a session that has not begun moves into the folder', async (t) => {

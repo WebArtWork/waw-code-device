@@ -289,7 +289,7 @@ export class Device {
 	/** After a sign-in to GitHub on this computer: the other devices see it at the next heartbeat. */
 	checkGithub(): Promise<string | undefined> {
 		this.github.forget();
-		return this.github.status();
+		return this.github.check();
 	}
 
 	async update(changes: { name?: string; allowRemoteApprovals?: boolean; autoApprove?: boolean; workspaces?: string }): Promise<void> {
