@@ -8,6 +8,7 @@ import {
 	type NewLogEntry,
 	type PendingApproval,
 	type RelayCommand,
+	type RelayProject,
 } from './model.js';
 import { DeviceRemoved, type DeviceRecord, type RelayStore } from './store.js';
 
@@ -22,6 +23,10 @@ export interface BridgeOptions {
 	/** This device as the other devices see it. `allowRemoteApprovals` is read again at each use. */
 	device: Omit<DeviceRecord, 'allowRemoteApprovals'>;
 	allowRemoteApprovals: () => boolean;
+	/** The agent of a project's session works without asking anybody. Read again at each question. */
+	autoApprove?: () => boolean;
+	/** Gets the project's files ready for the session and gives what the agent is told about them. */
+	prepare?: (project: RelayProject, sessionId: string, options: { first: boolean; signal: AbortSignal }) => Promise<string>;
 	/** The account's limits, read again at each heartbeat. */
 	usage?: () => string | undefined;
 	/** The model new sessions run on, read again at each heartbeat. */
@@ -48,6 +53,10 @@ export class RelayBridge {
 	private readonly _pending = new Map<string, PendingApproval>();
 	private readonly _titled = new Set<string>();
 	private readonly _controllers = new Set<AbortController>();
+	/** Sessions whose files are being made ready: the agent cannot be told to stop yet. */
+	private readonly _preparing = new Map<string, AbortController>();
+	/** What the agent was last told about the project, by session. */
+	private readonly _told = new Map<string, string>();
 	private _heartbeat: ReturnType<typeof setInterval> | undefined;
 	private _retry: ReturnType<typeof setTimeout> | undefined;
 	private _stopWatching: (() => void) | undefined;
@@ -255,7 +264,8 @@ export class RelayBridge {
 				}
 
 				case 'cancel':
-					await client.cancel(command.sessionId!);
+					if (this._preparing.has(command.sessionId!)) this._preparing.get(command.sessionId!)!.abort();
+					else await client.cancel(command.sessionId!);
 					await store.updateCommand(device.id, command.id, { status: 'done' });
 					return;
 
@@ -303,6 +313,43 @@ export class RelayBridge {
 
 				await new Promise((resolve) => setTimeout(resolve, 2 ** attempt * (this._opts.flushMs ?? FLUSH_MS)));
 			}
+		}
+	}
+
+	/** The prompt with what the agent has to know about the project: with the first message, and when it changed. */
+	private async _withProject(project: RelayProject, sessionId: string, text: string): Promise<string | undefined> {
+		const controller = new AbortController();
+		const first = !this._told.has(sessionId);
+
+		this._preparing.set(sessionId, controller);
+		this._controllers.add(controller);
+
+		try {
+			const note = await this._opts.prepare!(project, sessionId, { first, signal: controller.signal });
+
+			controller.signal.throwIfAborted();
+
+			// A command such as /review must stay as it is; the next message tells.
+			if (text.startsWith('/') || this._told.get(sessionId) === note) {
+				return text;
+			}
+
+			this._told.set(sessionId, note);
+
+			// At the end, so that the session is still named after the person's words.
+			return `${text}\n\n${note}`;
+		} catch (error) {
+			if (controller.signal.aborted) {
+				return undefined;
+			}
+
+			// The agent can work without it.
+			console.error('Project:', message(error));
+
+			return text;
+		} finally {
+			this._preparing.delete(sessionId);
+			this._controllers.delete(controller);
 		}
 	}
 
@@ -360,7 +407,28 @@ export class RelayBridge {
 		try {
 			controller.signal.throwIfAborted();
 
-			for await (const event of client.sendMessage(sessionId, text, controller.signal)) {
+			const prompt = command.project && this._opts.prepare ? await this._withProject(command.project, sessionId, text) : text;
+
+			if (prompt === undefined) {
+				// Stopped before the agent was asked.
+				buffer.push({ schemaVersion: '0.2', sessionId, seq: 0, type: 'done', stopReason: 'cancelled' } as Event);
+				ended = true;
+				return;
+			}
+
+			controller.signal.throwIfAborted();
+
+			for await (const event of client.sendMessage(sessionId, prompt, controller.signal)) {
+				if (event.type === 'approval_request' && command.project && this._opts.autoApprove?.()) {
+					try {
+						await client.approve(sessionId, { callId: event.callId, approved: true });
+						continue;
+					} catch (error) {
+						// Then a person is asked, as without the setting.
+						console.error('Approval:', message(error));
+					}
+				}
+
 				buffer.push(event);
 
 				if (event.type === 'approval_request') {

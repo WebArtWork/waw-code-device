@@ -20,6 +20,8 @@ itself and local models, behind the agent API of `@wawjs/ai-core`, and linked to
 | `src/usage.ts` | Limits of both subscriptions in one shape. |
 | `src/link.ts` | The device's own Google sign-in to the wawCode account, kept in `<home>/link.json`. |
 | `src/relay/` | The host side of the relay. `model.ts` and `bridge.ts` follow `src/app/feature/relay/` of the app: change both. |
+| `src/projects.ts` | The folder of a wawCode project with copies of its repositories, and the `<project>` block that tells the agent about them. It goes after the first message, and again when it changed. |
+| `src/fetch.ts` | `fetch` without the 5 minute limit of the built-in one: an agent can be silent for longer. |
 | `src/models.ts` | The waw LLM Qwen models through Ollama, only from the weights they were made for, and which one to suggest. Their system prompt ends with the notes about the version's weaknesses. |
 | `src/notes.ts`, `scripts/notes.mjs` | Those notes, copied from a commit of `waw-llm-qwen` (`node scripts/notes.mjs <commit>`); CI checks that they match. After an update the device creates the installed models again once, from their base and without a download. |
 | `src/computer.ts` | Memory, processor and graphics card of this computer. |
@@ -33,6 +35,9 @@ itself and local models, behind the agent API of `@wawjs/ai-core`, and linked to
   forbid getting around limits.
 - **A cloned repository must not be able to allow anything.** Claude runs with `--setting-sources user`, Codex with
   approval policy `untrusted` and the workspace sandbox.
+- **Only the person on this device turns approvals off** (`autoApprove`), never the app from elsewhere. It counts only for a
+  message that carries its project: a code review has none, so it is still refused everything.
+- What comes from the app becomes folder names and arguments of git: `parseProject` lets only plain ones through.
 - **Approvals fail closed:** an unknown question, an error or a stopped turn is a refusal.
 - Everything listens on 127.0.0.1 with a token. Files with secrets are written with mode 0600.
 - Usage without numbers is unknown, never 0%.

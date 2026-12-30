@@ -5,7 +5,8 @@ Grok Build, wawCode and local models in the background, and the wawCode app on y
 
 - **Several accounts:** any number of ChatGPT, Claude and Grok subscriptions, each with its own sign-in on this device.
 - **Usage:** how much of each ChatGPT and Claude limit is used and when it resets.
-- **Approvals:** commands and changes wait for you, in the app or on your other devices when you allow it.
+- **Projects:** a session gets copies of the project's GitHub repositories, and the agent picks the right one.
+- **Approvals:** commands and changes wait for you, or agents work without asking when you allow it.
 - **No web page, no open port:** everything listens on this computer only and connects out to your account.
 
 ## Install
@@ -66,9 +67,37 @@ wawCode never switches to another account by itself when a limit is reached: you
 - **Codex code review:** `/review`, `/review base master` or `/review commit <sha>`.
 - **Pictures from Codex** are saved in the project's `generated-images` folder.
 
+## Projects and their repositories
+
+With the first message of a session the device copies the repositories of its wawCode project from GitHub into the
+project's folder (`waw-code-device status` shows where), and brings copies without changes up to date. The agent is told
+what each repository is, so "add a privacy page" goes to the website without naming it.
+
+It uses the `git` and `gh` of this computer. For private repositories, issues and pull requests sign in once:
+
+```shell
+gh auth login
+gh auth setup-git
+```
+
+A repository that you remove from the project stays on the disk until you delete it.
+
+## Work without asking
+
+```shell
+waw-code-device approvals off
+```
+
+Agents then run commands and change files in the sessions of your projects without waiting for an answer. `link` asks
+about it. Keep in mind:
+
+- Anyone signed in to your wawCode account can run commands on this device, with your rights.
+- An agent can also be misled by what it reads, such as an issue that a stranger wrote.
+- Code reviews still change nothing, and `approvals on` brings the questions back.
+
 ## Approve from other devices
 
-It is off at first: approvals wait on this device. On a server nobody sits at, turn it on:
+Instead, you can answer each question from another device:
 
 ```shell
 waw-code-device remote-approvals on

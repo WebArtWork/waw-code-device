@@ -43,6 +43,14 @@ export interface RelayDevice {
 	lastSeen: number;
 }
 
+/** The project a message belongs to: the device copies its repositories and tells the agent about them. */
+export interface RelayProject {
+	id: string;
+	name: string;
+	/** GitHub repositories, "owner/name". */
+	repositories: string[];
+}
+
 export interface RelayCommand {
 	id: string;
 	type: CommandType;
@@ -55,6 +63,8 @@ export interface RelayCommand {
 	uid?: string;
 	/** The shared model a member's new session uses. */
 	model?: string;
+	/** Only with a message of a project's session; a code review has none. */
+	project?: RelayProject;
 	error?: string;
 	resultSessionId?: string;
 }
@@ -93,6 +103,8 @@ export interface PendingApproval {
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const TYPES: readonly CommandType[] = ['message', 'approval', 'cancel', 'createSession'];
+const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
+export const MAX_REPOSITORIES = 100;
 const DECISIONS: readonly Decision[] = ['approve', 'deny', 'remember'];
 
 export const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value);
@@ -109,6 +121,24 @@ export const expireAt = (now = Date.now()) => new Date(now + KEEP_DAYS * 86_400_
 
 export const isOnline = (device: Pick<RelayDevice, 'lastSeen'>, now = Date.now()) =>
 	device.lastSeen > 0 && now - device.lastSeen < ONLINE_MS;
+
+/** The names become folders and arguments of git, so anything but plain ones is left out. */
+export function parseProject(value: unknown): RelayProject | undefined {
+	if (!value || typeof value !== 'object') {
+		return undefined;
+	}
+
+	const { id, name, repositories } = value as Record<string, unknown>;
+
+	if (!isId(id) || !Array.isArray(repositories)) {
+		return undefined;
+	}
+
+	const valid = repositories.filter((item): item is string => typeof item === 'string' && REPOSITORY.test(item) && !/\/\.{1,2}$|\/\.git$/i.test(item));
+	const unique = new Map(valid.map((item) => [item.toLowerCase(), item]));
+
+	return { id, name: typeof name === 'string' ? cleanName(name) : '', repositories: [...unique.values()].slice(0, MAX_REPOSITORIES) };
+}
 
 /**
  * Reads a command document. The host trusts nothing in it: an unknown type, a bad id or a missing
@@ -164,6 +194,12 @@ export function parseCommand(id: string, data: Record<string, unknown>): RelayCo
 
 	if (typeof data['model'] === 'string') {
 		command.model = data['model'].slice(0, 100);
+	}
+
+	const project = type === 'message' ? parseProject(data['project']) : undefined;
+
+	if (project) {
+		command.project = project;
 	}
 
 	// What the host answered, for the device that asked.

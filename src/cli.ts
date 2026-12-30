@@ -21,6 +21,7 @@ const HELP = `waw-code-device ${VERSION}: this computer or server as a wawCode d
 
   waw-code-device link                     connect it to your wawCode account
   waw-code-device unlink
+  waw-code-device approvals on|off         ask before commands and changes; off: agents work in your projects without asking
   waw-code-device remote-approvals on|off  may your other devices approve commands and changes
 
   waw-code-device organizations            your organizations, and which may use this device's local models
@@ -144,6 +145,7 @@ async function status(): Promise<void> {
 	console.log(`${state.name}, wawCode device ${state.version}`);
 	console.log(`Account: ${state.linked ? `linked to ${state.linked.email}` : 'not linked (waw-code-device link)'}`);
 	if (state.relayError) console.log(`Connection to your other devices: ${state.relayError}`);
+	console.log(`Approvals: ${state.autoApprove ? 'off, agents work in your projects without asking' : 'on, commands and changes wait for an answer'}`);
 	console.log(`Remote approvals: ${state.allowRemoteApprovals ? 'on' : 'off'}`);
 	console.log(`Projects: ${state.workspaces}`);
 	console.log('Accounts:');
@@ -186,14 +188,23 @@ async function link(args: string[]): Promise<void> {
 	}
 	console.log(`On any device, open ${SITE}/link-device and sign in.\nThen copy the code from that page. Paste it only here.\n`);
 	await client.call('POST', '/link', { idToken: readLinkCode(await ask('Code: ')) });
-	linked(await client.call<DeviceState>('GET', '/state'));
+	await linked(await client.call<DeviceState>('GET', '/state'));
 }
 
-function linked(state: DeviceState): void {
+async function linked(state: DeviceState): Promise<void> {
 	console.log(`Linked to ${state.linked?.email}. "${state.name}" is now among your devices in wawCode.`);
-	if (!state.allowRemoteApprovals) {
-		console.log('Commands and changes wait for an approval on this device. To approve from your other devices:\n  waw-code-device remote-approvals on');
+	if (state.autoApprove) return;
+	if (process.stdin.isTTY) {
+		console.log('\nAgents can work in your projects here without asking before each command and change. Then anyone signed in to your wawCode account can run commands on this device.');
+		if (/^y(es)?$/i.test(await ask('Work without asking? [y/N] '))) return approvals('off');
 	}
+	console.log('Commands and changes wait for an approval on this device.\nTo work without asking:             waw-code-device approvals off\nTo approve from your other devices:  waw-code-device remote-approvals on');
+}
+
+async function approvals(value: string | undefined): Promise<void> {
+	if (value !== 'on' && value !== 'off') throw new Error('Say on or off.');
+	await client.call('PATCH', '/settings', { autoApprove: value === 'off' });
+	console.log(value === 'off' ? 'Agents now work in your projects on this device without asking. Code reviews still change nothing.' : 'Commands and changes now wait for an approval.');
 }
 
 async function findAccount(name: string | undefined): Promise<AccountView> {
@@ -350,6 +361,8 @@ async function main(argv: string[]): Promise<void> {
 		case 'unlink':
 			await client.call('DELETE', '/link');
 			return console.log('This device is no longer linked to your wawCode account.');
+		case 'approvals':
+			return approvals(args[0]);
 		case 'remote-approvals': {
 			if (args[0] !== 'on' && args[0] !== 'off') throw new Error('Say on or off.');
 			await client.call('PATCH', '/settings', { allowRemoteApprovals: args[0] === 'on' });

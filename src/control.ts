@@ -20,6 +20,7 @@ export function controlRoutes(device: Device): Record<string, Handler> {
 			device.update({
 				...(body['name'] !== undefined ? { name: text(body['name']) } : {}),
 				...(body['allowRemoteApprovals'] !== undefined ? { allowRemoteApprovals: body['allowRemoteApprovals'] === true } : {}),
+				...(body['autoApprove'] !== undefined ? { autoApprove: body['autoApprove'] === true } : {}),
 				...(body['workspaces'] !== undefined ? { workspaces: text(body['workspaces']) } : {}),
 			}),
 		'POST /link/browser': async () => ({ url: await device.linkInBrowser() }),

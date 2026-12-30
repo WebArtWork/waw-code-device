@@ -172,7 +172,7 @@ test('a shared model gets the notes about its version, and works without them', 
 		return new Response('{"message":{"content":"ok"},"done":true}\n');
 	};
 	const send = async () => {
-		await collect(localModels().chat({ system: 'Rules.', model: QWEN, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }], tools: [], signal: AbortSignal.timeout(5000) }));
+		await collect(localModels(globalThis.fetch).chat({ system: 'Rules.', model: QWEN, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }], tools: [], signal: AbortSignal.timeout(5000) }));
 		return asked.at(-1).messages[0].content;
 	};
 	assert.equal(await send(), `Rules.\n\n${notes}`);
