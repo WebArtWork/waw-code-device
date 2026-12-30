@@ -1,3 +1,4 @@
+import type { Github } from '../github.js';
 import type { AgentClient, Event } from '@wawjs/ai-client';
 import {
 	coalesce,
@@ -8,6 +9,7 @@ import {
 	type NewLogEntry,
 	type PendingApproval,
 	type RelayCommand,
+	type RelayProject,
 } from './model.js';
 import { DeviceRemoved, type DeviceRecord, type RelayStore } from './store.js';
 
@@ -22,6 +24,12 @@ export interface BridgeOptions {
 	/** This device as the other devices see it. `allowRemoteApprovals` is read again at each use. */
 	device: Omit<DeviceRecord, 'allowRemoteApprovals'>;
 	allowRemoteApprovals: () => boolean;
+	/** The agent of a project's session works without asking anybody. Read again at each question. */
+	autoApprove?: () => boolean;
+	/** Gets the project's files ready for the session and gives what the agent is told about them. */
+	prepare?: (project: RelayProject, sessionId: string, options: { first: boolean; signal: AbortSignal }) => Promise<string>;
+	/** The GitHub account of this computer, and comments written with it; missing for a computer shared with members. */
+	github?: Pick<Github, 'status' | 'comment'>;
 	/** The account's limits, read again at each heartbeat. */
 	usage?: () => string | undefined;
 	/** The model new sessions run on, read again at each heartbeat. */
@@ -48,6 +56,10 @@ export class RelayBridge {
 	private readonly _pending = new Map<string, PendingApproval>();
 	private readonly _titled = new Set<string>();
 	private readonly _controllers = new Set<AbortController>();
+	/** Sessions whose files are being made ready: the agent cannot be told to stop yet. */
+	private readonly _preparing = new Map<string, Set<AbortController>>();
+	/** What the agent was last told about the project, by session. */
+	private readonly _told = new Map<string, string>();
 	private _heartbeat: ReturnType<typeof setInterval> | undefined;
 	private _retry: ReturnType<typeof setTimeout> | undefined;
 	private _stopWatching: (() => void) | undefined;
@@ -157,7 +169,7 @@ export class RelayBridge {
 	}
 
 	private async _announce() {
-		const model = await this._opts.model?.().catch(() => undefined);
+		const [model, github] = await Promise.all([this._opts.model?.().catch(() => undefined), this._opts.github?.status()]);
 
 		// Stopped while the agent was asked: the device must not come back on the list.
 		if (this._stopped) {
@@ -169,6 +181,7 @@ export class RelayBridge {
 			allowRemoteApprovals: this._opts.allowRemoteApprovals(),
 			usage: this._opts.usage?.(),
 			...(model ? { model } : {}),
+			...(github ? { github } : {}),
 		});
 	}
 
@@ -255,7 +268,21 @@ export class RelayBridge {
 				}
 
 				case 'cancel':
-					await client.cancel(command.sessionId!);
+					{
+						const preparing = [...(this._preparing.get(command.sessionId!) ?? [])];
+
+						for (const controller of preparing) {
+							controller.abort();
+						}
+
+						// Another message of the session may be with the agent already; with none there, that is no failure.
+						await client.cancel(command.sessionId!).catch((error) => {
+							if (!preparing.length) {
+								throw error;
+							}
+						});
+					}
+
 					await store.updateCommand(device.id, command.id, { status: 'done' });
 					return;
 
@@ -278,6 +305,12 @@ export class RelayBridge {
 					await store.updateCommand(device.id, command.id, { status: 'done' });
 					return;
 				}
+
+				case 'comment':
+					if (!this._opts.github) throw new Error('This device does not write comments.');
+					await this._opts.github.comment(command.target!, command.text!);
+					await store.updateCommand(device.id, command.id, { status: 'done' });
+					return;
 
 				case 'message':
 					await this._turn(command);
@@ -303,6 +336,48 @@ export class RelayBridge {
 
 				await new Promise((resolve) => setTimeout(resolve, 2 ** attempt * (this._opts.flushMs ?? FLUSH_MS)));
 			}
+		}
+	}
+
+	/** The prompt with what the agent has to know about the project: with the first message, and when it changed. */
+	private async _withProject(project: RelayProject, sessionId: string, text: string): Promise<{ prompt: string; note?: string } | undefined> {
+		const controller = new AbortController();
+		const first = !this._told.has(sessionId);
+
+		const preparing = this._preparing.get(sessionId) ?? new Set();
+
+		this._preparing.set(sessionId, preparing.add(controller));
+		this._controllers.add(controller);
+
+		try {
+			const note = await this._opts.prepare!(project, sessionId, { first, signal: controller.signal });
+
+			controller.signal.throwIfAborted();
+
+			// A command such as /review must stay as it is; the next message tells.
+			if (text.trimStart().startsWith('/') || this._told.get(sessionId) === note) {
+				return { prompt: text };
+			}
+
+			// At the end, so that the session is still named after the person's words.
+			return { prompt: `${text}\n\n${note}`, note };
+		} catch (error) {
+			if (controller.signal.aborted) {
+				return undefined;
+			}
+
+			// The agent can work without it.
+			console.error('Project:', message(error));
+
+			return { prompt: text };
+		} finally {
+			preparing.delete(controller);
+
+			if (!preparing.size) {
+				this._preparing.delete(sessionId);
+			}
+
+			this._controllers.delete(controller);
 		}
 	}
 
@@ -360,7 +435,34 @@ export class RelayBridge {
 		try {
 			controller.signal.throwIfAborted();
 
-			for await (const event of client.sendMessage(sessionId, text, controller.signal)) {
+			const asked = command.project && this._opts.prepare ? await this._withProject(command.project, sessionId, text) : { prompt: text };
+
+			if (!asked) {
+				// Stopped before the agent was asked.
+				buffer.push({ schemaVersion: '0.2', sessionId, seq: 0, type: 'done', stopReason: 'cancelled' } as Event);
+				ended = true;
+				return;
+			}
+
+			controller.signal.throwIfAborted();
+
+			for await (const event of client.sendMessage(sessionId, asked.prompt, controller.signal)) {
+				// Only a turn that went through shows that the agent has it. After a failure or a stop the note goes again, which does no harm.
+				if (asked.note !== undefined && event.type === 'done' && !['error', 'cancelled'].includes(event.stopReason)) {
+					this._told.set(sessionId, asked.note);
+				}
+
+				// A code review only reads, so whatever it asks for goes to a person.
+				if (event.type === 'approval_request' && command.project && !/^\/review\b/i.test(text.trim()) && this._opts.autoApprove?.()) {
+					try {
+						await client.approve(sessionId, { callId: event.callId, approved: true });
+						continue;
+					} catch (error) {
+						// Then a person is asked, as without the setting.
+						console.error('Approval:', message(error));
+					}
+				}
+
 				buffer.push(event);
 
 				if (event.type === 'approval_request') {

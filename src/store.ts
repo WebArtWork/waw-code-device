@@ -76,6 +76,8 @@ export interface DeviceConfig {
 	name: string;
 	/** Other devices of the same Google account may answer approvals. Off by default. */
 	allowRemoteApprovals: boolean;
+	/** Agents work in the sessions of projects without asking. Off by default; `link` asks. */
+	autoApprove: boolean;
 	/** The folder projects live in; every account works on the same files. */
 	workspaces: string;
 	accounts: AccountRecord[];

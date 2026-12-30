@@ -13,6 +13,8 @@ export type DeviceRecord = Omit<RelayDevice, 'lastSeen'> & {
 	maxPrompt?: number;
 	/** The account's limits as JSON (see usage.ts), for the other devices' screens. */
 	usage?: string;
+	/** The GitHub account of the computer, or why it has none (see github.ts). */
+	github?: string;
 };
 
 /** The device was taken off the list by another device of the account. */

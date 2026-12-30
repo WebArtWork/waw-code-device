@@ -17,6 +17,9 @@ import { NOTES_COMMIT } from './notes.js';
 import { Organizations, type OrganizationView } from './organizations.js';
 import { RelayBridge } from './relay/bridge.js';
 import { firestoreRelayStore, organizationRelayStore } from './relay/firestore.js';
+import { patientFetch } from './fetch.js';
+import { Github } from './github.js';
+import { moveIn, ProjectFolders } from './projects.js';
 import { cleanName, type Decision, type PendingApproval, MAX_MEMBER_PROMPT, MAX_PROMPT } from './relay/model.js';
 import { configFile, newToken, readJson, SERVICE_HOME, SERVICE_WORKSPACES, VERSION, writeJson, type AccountKind, type AccountRecord, type DeviceConfig } from './store.js';
 import { Tools } from './tools.js';
@@ -61,6 +64,10 @@ export interface DeviceState {
 	platform: string;
 	workspaces: string;
 	allowRemoteApprovals: boolean;
+	/** Agents work in the sessions of projects without asking. */
+	autoApprove: boolean;
+	/** The GitHub account of this computer, or why it has none (see github.ts). */
+	github?: string;
 	linked?: { email: string };
 	linkError?: string;
 	/** Why the connection to the other devices does not work. */
@@ -80,6 +87,8 @@ interface Account {
 	record: AccountRecord;
 	driver: AccountDriver;
 	agent: AccountAgent;
+	/** Where it works until it starts again, also when the setting has changed since. */
+	root: string;
 	server?: AgentServer;
 	installing: boolean;
 	installError?: string;
@@ -113,6 +122,8 @@ export interface DeviceOptions {
 	/** For tests: the CLI of an account. */
 	makeDriver?: (record: AccountRecord, folder: string, changed: () => void) => AccountDriver;
 	link?: Link;
+	projects?: ProjectFolders;
+	github?: Github;
 }
 
 /** This computer as a wawCode device: its accounts, agents and models, and the link to the person's other devices. */
@@ -127,6 +138,10 @@ export class Device {
 	private readonly shared = new Map<string, Shared>();
 	private readonly members: MemberChat;
 	private organizations?: Organizations;
+	private readonly projects: ProjectFolders;
+	/** Where the host's agents work, each in a folder of its name, until the device starts again. */
+	private agentsRoot = '';
+	private readonly github: Github;
 	private syncing: Promise<void> = Promise.resolve();
 	/** Bridges that are taking themselves off the lists. */
 	private readonly leaving = new Set<Promise<void>>();
@@ -140,6 +155,8 @@ export class Device {
 		this.tools = options.tools ?? new Tools(options.home);
 		this.models = options.models ?? new Models(() => undefined);
 		this.members = new MemberChat({ folder: join(options.home, 'members'), models: () => this.models.installed() });
+		this.projects = options.projects ?? new ProjectFolders();
+		this.github = options.github ?? new Github();
 		this.link = options.link ?? new Link(options.home, () => this.sync());
 	}
 
@@ -151,6 +168,7 @@ export class Device {
 			id: saved.id ?? `d${randomBytes(9).toString('hex')}`,
 			name: saved.name ?? (cleanName(hostname()) || 'Device'),
 			allowRemoteApprovals: saved.allowRemoteApprovals ?? false,
+			autoApprove: saved.autoApprove ?? false,
 			// The folder wawCode itself uses, so every agent works on the same projects.
 			workspaces: saved.workspaces ?? (service ? SERVICE_WORKSPACES : join(homedir(), 'AI', 'waw-code')),
 			accounts: saved.accounts ?? [],
@@ -158,10 +176,11 @@ export class Device {
 		};
 		await this.save();
 		await mkdir(this.config.workspaces, { recursive: true });
+		this.agentsRoot = basename(this.config.workspaces) === 'waw-code' ? dirname(this.config.workspaces) : this.config.workspaces;
 		this.host = new Host({
 			root: join(this.home, 'host'),
 			// The host adds the agent's name to its folder.
-			workspaces: basename(this.config.workspaces) === 'waw-code' ? dirname(this.config.workspaces) : this.config.workspaces,
+			workspaces: this.agentsRoot,
 			corsOrigins: APP_ORIGINS,
 			onChange: () => this.sync(),
 		});
@@ -216,6 +235,7 @@ export class Device {
 	}
 
 	async state(): Promise<DeviceState> {
+		const github = await this.github.status();
 		const relayError = [...this.shared.values()].find((shared) => shared.error)?.error;
 		return {
 			version: VERSION,
@@ -224,6 +244,8 @@ export class Device {
 			platform: process.platform,
 			workspaces: this.config.workspaces,
 			allowRemoteApprovals: this.config.allowRemoteApprovals,
+			autoApprove: this.config.autoApprove,
+			...(github ? { github } : {}),
 			...(this.link.user ? { linked: { email: this.link.user.email } } : {}),
 			...(this.link.error ? { linkError: this.link.error } : {}),
 			...(relayError ? { relayError } : {}),
@@ -265,13 +287,20 @@ export class Device {
 
 	// Settings
 
-	async update(changes: { name?: string; allowRemoteApprovals?: boolean; workspaces?: string }): Promise<void> {
+	/** After a sign-in to GitHub on this computer: the other devices see it at the next heartbeat. */
+	checkGithub(): Promise<string | undefined> {
+		this.github.forget();
+		return this.github.check();
+	}
+
+	async update(changes: { name?: string; allowRemoteApprovals?: boolean; autoApprove?: boolean; workspaces?: string }): Promise<void> {
 		if (changes.name !== undefined) {
 			const name = cleanName(changes.name);
 			if (!name) throw new DeviceError(400, 'A device needs a name.');
 			this.config.name = name;
 		}
 		if (changes.allowRemoteApprovals !== undefined) this.config.allowRemoteApprovals = changes.allowRemoteApprovals === true;
+		if (changes.autoApprove !== undefined) this.config.autoApprove = changes.autoApprove === true;
 		if (changes.workspaces !== undefined) {
 			if (!changes.workspaces.trim()) throw new DeviceError(400, 'Give a folder.');
 			// Read at the next start: running sessions keep their folder.
@@ -324,15 +353,16 @@ export class Device {
 			(record.kind === 'claude'
 				? new ClaudeDriver(folder, () => this.tools.command('claude'), changed)
 				: new (record.kind === 'grok' ? GrokDriver : CodexDriver)(folder, () => this.tools.command(record.kind), VERSION, changed));
+		const root = this.config.workspaces;
 		const agent = new AccountAgent({
 			name: this.title(record),
 			version: VERSION,
 			description: `${KIND_TITLES[record.kind]} on ${this.config.name}`,
 			folder,
-			workspaces: this.config.workspaces,
+			workspaces: root,
 			driver,
 		});
-		const account: Account = { record, driver, agent, installing: !this.options.makeDriver && !this.tools.version(record.kind) };
+		const account: Account = { record, driver, agent, root, installing: !this.options.makeDriver && !this.tools.version(record.kind) };
 		this.accounts.set(record.id, account);
 		const taken = new Set(this.config.accounts.filter((one) => one !== record).map((one) => one.port));
 		let port = await freePort(record.port || FIRST_ACCOUNT_PORT, taken);
@@ -565,14 +595,15 @@ export class Device {
 	private async applySync(): Promise<void> {
 		const user = this.link.user;
 		this.followOrganizations(user);
-		const wanted = new Map<string, { agentName: string; url: string; token: string; usage?: () => string | undefined }>();
+		const wanted = new Map<string, { agentName: string; url: string; token: string; root: string; usage?: () => string | undefined }>();
 		if (user) {
-			for (const { record, driver } of this.accounts.values()) {
+			for (const { record, driver, root } of this.accounts.values()) {
 				if (driver.status().state !== 'ready') continue;
 				wanted.set(`${this.config.id}-${record.id}`, {
 					agentName: this.title(record),
 					url: `http://127.0.0.1:${record.port}`,
 					token: record.token,
+					root,
 					usage: () => {
 						const usage = driver.usage();
 						return usage && JSON.stringify(usage);
@@ -580,7 +611,7 @@ export class Device {
 				});
 			}
 			for (const agent of await this.host.list()) {
-				if (agent.running) wanted.set(`${this.config.id}-${agent.name}`, { agentName: agent.title, url: agent.url, token: agent.token });
+				if (agent.running) wanted.set(`${this.config.id}-${agent.name}`, { agentName: agent.title, url: agent.url, token: agent.token, root: join(this.agentsRoot, agent.name) });
 			}
 		}
 		// One bridge for each organization this computer is shared with; it reaches the local models only.
@@ -597,7 +628,7 @@ export class Device {
 		}
 		for (const [id, agent] of wanted) {
 			if (this.shared.has(id)) continue;
-			const client = new AgentClient({ url: agent.url, token: agent.token });
+			const client = new AgentClient({ url: agent.url, token: agent.token }, patientFetch);
 			const shared: Shared = {
 				key: keyOf(id),
 				pending: [],
@@ -607,6 +638,13 @@ export class Device {
 					model: async () => (await client.info(AbortSignal.timeout(3000))).model,
 					device: { id, name: this.config.name, platform: process.platform, agentName: agent.agentName, machineId: this.config.id, maxPrompt: MAX_PROMPT },
 					allowRemoteApprovals: () => this.config.allowRemoteApprovals,
+					autoApprove: () => this.config.autoApprove,
+					github: this.github,
+					prepare: async (project, sessionId, { first, signal }) => {
+						const { folder, note } = await this.projects.prepare(agent.root, project, { refresh: first, signal });
+						if (first) await moveIn(client, sessionId, project.name || folder, folder);
+						return note;
+					},
 					...(agent.usage ? { usage: agent.usage } : {}),
 					onRemoved: () => {
 						console.log('This device was removed from the account on another device: unlinking.');

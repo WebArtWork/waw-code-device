@@ -6,6 +6,7 @@ import { SERVICE_HOME, SERVICE_WORKSPACES } from './store.js';
 
 const UNIT = 'waw-code-device.service';
 const USER = 'waw-code';
+export { USER as SERVICE_USER };
 const SYSTEM_UNIT = `/etc/systemd/system/${UNIT}`;
 
 export interface Autostart {

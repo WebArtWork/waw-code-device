@@ -55,7 +55,7 @@ export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
 	const devices = collection(db, 'agentApps', APP_ID, 'users', uid, 'devices');
 	const listed = new Set<string>();
 	/** The rules in production may not know the newer fields yet: then they are left out, the newest first. */
-	let extras = 2;
+	let extras = 3;
 	/** Taken off the list: an announcement that was on its way must not bring it back. */
 	let removed = false;
 
@@ -73,6 +73,7 @@ export function firestoreRelayStore(db: Firestore, uid: string): RelayStore {
 					lastSeen: serverTimestamp(),
 					...(level > 0 ? { machineId: device.machineId, usage: device.usage, maxPrompt: device.maxPrompt } : {}),
 					...(level > 1 ? { model: device.model?.slice(0, 200) } : {}),
+					...(level > 2 ? { github: device.github } : {}),
 				});
 				// An update of a missing document fails, which is how a removal on another device is noticed.
 				if (listed.has(device.id)) await updateDoc(target, data);

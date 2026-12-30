@@ -1,4 +1,5 @@
 // The host side of the relay, in step with src/app/feature/relay/ of WebArtWork/code.webart.work.
+import { isTarget } from '../github.js';
 import type { Event } from '@wawjs/ai-client';
 
 /**
@@ -29,7 +30,7 @@ export const FLUSH_MS = 400;
 /** How often a log entry is tried before its turn counts as failed. */
 export const LOG_TRIES = 6;
 
-export type CommandType = 'message' | 'approval' | 'cancel' | 'createSession';
+export type CommandType = 'message' | 'approval' | 'cancel' | 'createSession' | 'comment';
 export type CommandStatus = 'pending' | 'running' | 'done' | 'error';
 export type Decision = 'approve' | 'deny' | 'remember';
 
@@ -41,6 +42,14 @@ export interface RelayDevice {
 	allowRemoteApprovals: boolean;
 	/** ms since epoch of the last heartbeat, 0 when unknown. */
 	lastSeen: number;
+}
+
+/** The project a message belongs to: the device copies its repositories and tells the agent about them. */
+export interface RelayProject {
+	id: string;
+	name: string;
+	/** GitHub repositories, "owner/name". */
+	repositories: string[];
 }
 
 export interface RelayCommand {
@@ -55,6 +64,10 @@ export interface RelayCommand {
 	uid?: string;
 	/** The shared model a member's new session uses. */
 	model?: string;
+	/** Only with a comment: the issue or pull request it goes under, "owner/name#25". */
+	target?: string;
+	/** Only with a message of a project's session; a code review has none. */
+	project?: RelayProject;
 	error?: string;
 	resultSessionId?: string;
 }
@@ -92,7 +105,9 @@ export interface PendingApproval {
 }
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-const TYPES: readonly CommandType[] = ['message', 'approval', 'cancel', 'createSession'];
+const TYPES: readonly CommandType[] = ['message', 'approval', 'cancel', 'createSession', 'comment'];
+const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
+export const MAX_REPOSITORIES = 100;
 const DECISIONS: readonly Decision[] = ['approve', 'deny', 'remember'];
 
 export const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value);
@@ -109,6 +124,24 @@ export const expireAt = (now = Date.now()) => new Date(now + KEEP_DAYS * 86_400_
 
 export const isOnline = (device: Pick<RelayDevice, 'lastSeen'>, now = Date.now()) =>
 	device.lastSeen > 0 && now - device.lastSeen < ONLINE_MS;
+
+/** The names become folders and arguments of git, so anything but plain ones is left out. */
+export function parseProject(value: unknown): RelayProject | undefined {
+	if (!value || typeof value !== 'object') {
+		return undefined;
+	}
+
+	const { id, name, repositories } = value as Record<string, unknown>;
+
+	if (!isId(id) || !Array.isArray(repositories)) {
+		return undefined;
+	}
+
+	const valid = repositories.filter((item): item is string => typeof item === 'string' && REPOSITORY.test(item) && !/\/\.{1,2}$|\/\.git$/i.test(item));
+	const unique = new Map(valid.map((item) => [item.toLowerCase(), item]));
+
+	return { id, name: typeof name === 'string' ? cleanName(name) : '', repositories: [...unique.values()].slice(0, MAX_REPOSITORIES) };
+}
 
 /**
  * Reads a command document. The host trusts nothing in it: an unknown type, a bad id or a missing
@@ -166,6 +199,12 @@ export function parseCommand(id: string, data: Record<string, unknown>): RelayCo
 		command.model = data['model'].slice(0, 100);
 	}
 
+	const project = type === 'message' ? parseProject(data['project']) : undefined;
+
+	if (project) {
+		command.project = project;
+	}
+
 	// What the host answered, for the device that asked.
 	if (typeof data['error'] === 'string') {
 		command.error = data['error'].slice(0, 300);
@@ -173,6 +212,16 @@ export function parseCommand(id: string, data: Record<string, unknown>): RelayCo
 
 	if (isId(data['resultSessionId'])) {
 		command.resultSessionId = data['resultSessionId'];
+	}
+
+	if (type === 'comment') {
+		if (!isTarget(data['target']) || !command.text?.trim()) {
+			return null;
+		}
+
+		command.target = data['target'];
+
+		return command;
 	}
 
 	if (command.type !== 'createSession' && !command.sessionId) {

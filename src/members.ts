@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createAgent, defineProvider, FileSessionStore, type Agent, type Event, type Provider } from '@wawjs/ai-core';
 import { ollama } from '@wawjs/ai-ollama';
+import { patientFetch } from './fetch.js';
 import { LOCAL_MODELS, ollamaUrl, withNotes } from './models.js';
 import type { BridgeClient } from './relay/bridge.js';
 import { KEEP_DAYS, MAX_MEMBER_PROMPT } from './relay/model.js';
@@ -47,8 +48,8 @@ export function fitted({ system, messages }: { system: string; messages: Message
 	return newest && tokens(JSON.stringify(newest.content)) > left ? { system, messages: newestThatFit(messages, room) } : { system: noted, messages: newestThatFit(messages, left) };
 }
 
-export function localModels(): Provider {
-	const inner = ollama({ model: LOCAL_MODELS[0]!.name, host: ollamaUrl(process.env['OLLAMA_HOST']), think: false, keepAlive: '10m', options: { num_ctx: CONTEXT } });
+export function localModels(request: typeof fetch = patientFetch): Provider {
+	const inner = ollama({ model: LOCAL_MODELS[0]!.name, host: ollamaUrl(process.env['OLLAMA_HOST']), think: false, keepAlive: '10m', options: { num_ctx: CONTEXT }, fetch: request });
 	return defineProvider({
 		name: inner.name,
 		model: inner.model,
